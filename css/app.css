@@ -469,3 +469,4 @@ body.libwin #lib { height: 100vh; }
     radial-gradient(farthest-side at 50% 100%, rgba(0,0,0,.55), rgba(0,0,0,0)) bottom / 100% 12px no-repeat scroll;
   scrollbar-width: thin;
 }
+.slowmsg { display: block; margin-top: 6px; color: #f3c98f; line-height: 1.4; }

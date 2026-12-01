@@ -90,6 +90,24 @@
   }
 
   // Disegna una tavola su un canvas. getBitmap(pid) -> Promise<ImageBitmap>
+  // Decodifica una foto gia' alla misura che serve nella cella (piu' un piccolo margine):
+  // una foto da 45 MP in una cella da 10 cm a 300 dpi diventa ~1200 px invece di 8000.
+  // Molta meno memoria e molto piu' veloce sui Mac con poca RAM. Mai ingrandita.
+  function decodeFor(file, need) {
+    if (!need || !(need.w > 0)) return createImageBitmap(file);
+    return file.slice(0, 524288).arrayBuffer().then(function (buf) {
+      var d = jpegSize(new Uint8Array(buf));
+      if (!d || !d.w || !d.h) return createImageBitmap(file);
+      var W0 = d.w, H0 = d.h;
+      // la foto puo' essere ruotata dai dati EXIF: le proporzioni del progetto dicono il verso giusto
+      if (need.ar && Math.abs(H0 / W0 - need.ar) < Math.abs(W0 / H0 - need.ar)) { W0 = d.h; H0 = d.w; }
+      var s = cropTransform(W0, H0, need.w, need.h, need.crop).s;
+      if (s > 0.8) return createImageBitmap(file);
+      var rw = Math.min(W0, Math.ceil(W0 * s * 1.04) + 2), rh = Math.min(H0, Math.ceil(H0 * s * 1.04) + 2);
+      return createImageBitmap(file, { resizeWidth: rw, resizeHeight: rh, resizeQuality: 'high' });
+    });
+  }
+
   function renderSpread(opts) {
     var size = opts.size, pxcm = opts.dpi / 2.54;
     var W = cmToPx(size.w, opts.dpi), H = cmToPx(size.h, opts.dpi);
@@ -98,11 +116,12 @@
     ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
     var lay = root.Layout.layoutSpread(opts.spread, size, opts.arOf);
     var chain = Promise.resolve();
-    lay.placed.forEach(function (p) {
+    lay.placed.forEach(function (p, k) {
       chain = chain.then(function () {
-        return opts.getBitmap(p.item.pid).then(function (bmp) {
-          var x = Math.round(p.x * pxcm), y = Math.round(p.y * pxcm);
-          var w = Math.round((p.x + p.w) * pxcm) - x, h = Math.round((p.y + p.h) * pxcm) - y;
+        var x = Math.round(p.x * pxcm), y = Math.round(p.y * pxcm);
+        var w = Math.round((p.x + p.w) * pxcm) - x, h = Math.round((p.y + p.h) * pxcm) - y;
+        if (opts.onPhoto) opts.onPhoto(k, lay.placed.length, p.item.pid);
+        return opts.getBitmap(p.item.pid, { w: w, h: h, crop: p.item.crop }).then(function (bmp) {
           var t = cropTransform(bmp.width, bmp.height, w, h, p.item.crop);
           ctx.save();
           ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
@@ -220,5 +239,5 @@
     return new Blob(chunks, { type: 'application/pdf' });
   }
 
-  root.Exporter = { DPI: DPI, cmToPx: cmToPx, hasAdj: hasAdj, adjParams: adjParams, adjTable: adjTable, cropTransform: cropTransform, cssTransform: cssTransform, renderSpread: renderSpread, canvasToJpeg: canvasToJpeg, patchJpeg: patchJpeg, buildPdf: buildPdf };
+  root.Exporter = { DPI: DPI, cmToPx: cmToPx, hasAdj: hasAdj, adjParams: adjParams, adjTable: adjTable, cropTransform: cropTransform, decodeFor: decodeFor, cssTransform: cssTransform, renderSpread: renderSpread, canvasToJpeg: canvasToJpeg, patchJpeg: patchJpeg, buildPdf: buildPdf };
 })(this);

@@ -17,3 +17,13 @@ for i in range(24):
     d.polygon([(W * .62, H * .2), (W * .9, H * .35), (W * .7, H * .6)], fill=(250, 245, 235))  # triangolo chiaro a destra
     d.text((60, 40), 'DSC%d' % (1000 + i), fill='white', font=F)
     im.save(os.path.join(D, 'DSC%d.jpg' % (1000 + i)), quality=88)
+
+# Foto grandi (42 MP) e una verticale salvata ruotata con orientamento EXIF 6, per i test di esportazione (e2e22)
+B = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'big'); os.makedirs(B, exist_ok=True)
+for i in range(2):
+    im = Image.new('RGB', (8000, 5334), (90 + i * 60, 120, 160)); d = ImageDraw.Draw(im)
+    d.rectangle([0, 0, 1600, 1600], fill=(230, 30, 30)); d.ellipse([3000, 1500, 6000, 4500], outline='white', width=40)
+    im.save(os.path.join(B, 'BIG_%d.jpg' % i), quality=85)
+up = Image.new('RGB', (3000, 4500), (60, 150, 90)); d = ImageDraw.Draw(up); d.rectangle([0, 0, 900, 900], fill=(230, 30, 30))
+ex = Image.Exif(); ex[0x0112] = 6
+up.rotate(90, expand=True).save(os.path.join(B, 'ROT.jpg'), quality=88, exif=ex.tobytes())

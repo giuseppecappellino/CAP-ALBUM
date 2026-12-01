@@ -915,6 +915,13 @@
     var ds = useState(null), dir = ds[0], setDir = ds[1];
     var rs = useState(null), run = rs[0], setRun = rs[1];
     var vw = useState(false), viewing = vw[0], setViewing = vw[1];
+    var jobRef = useRef(null);
+    // se una foto ci mette troppo lo diciamo (prima sembrava bloccato)
+    var sl = useState(0), slow = sl[0], setSlow = sl[1];
+    useEffect(function () {
+      var t = setInterval(function () { var j = jobRef.current; setSlow(j && !j.stop ? Math.floor((Date.now() - j.since) / 1000) : 0); }, 1000);
+      return function () { clearInterval(t); if (jobRef.current) { jobRef.current.stop = true; if (jobRef.current.abort) jobRef.current.abort(); } };
+    }, []);
     // percorso leggibile della cartella: dall'archivio collegato (es. STORAGE) o dalla cartella del servizio
     function folderPath(dir) {
       var roots = (session.roots || []).slice(), i = 0;
@@ -963,28 +970,53 @@
       var target = !o.jpg ? Promise.resolve(null) : dir ? Promise.resolve(dir) : Store.dirAt(session.service, ['Tavole stampa'], true);
       var steps = (o.jpg ? list.length : 0) + (o.pdf ? p.spreads.length : 0), step = 0;
       setRun({ step: 0, steps: steps, label: 'Preparazione…' });
-      function bitmapOf(pid) {
-        return session.fileOf(session.byId[pid]).then(function (f) { return createImageBitmap(f); });
+      // stato del lavoro in corso: interrompibile, con la foto su cui sta lavorando e un controllo dei tempi
+      var job = { stop: false, label: '', photo: '', since: Date.now() };
+      // "Interrompi" chiude subito anche se una foto non risponde (disco scollegato, file in iCloud)
+      var stopped = new Promise(function (res, rej) { job.abort = function () { var e = new Error('Esportazione interrotta.'); e.name = 'AbortError'; rej(e); }; });
+      jobRef.current = job;
+      function check() { if (job.stop) { var e = new Error('Esportazione interrotta.'); e.name = 'AbortError'; throw e; } }
+      function show(label) { check(); job.label = label; job.since = Date.now(); setRun({ step: step, steps: steps, label: label, photo: job.photo }); }
+      function onPhoto(k, n, pid) {
+        check();
+        var ph = session.byId[pid]; job.photo = (ph ? ph.name : '') + ' (' + (k + 1) + ' di ' + n + ')'; job.since = Date.now();
+        setRun({ step: step, steps: steps, label: job.label, photo: job.photo });
+      }
+      function withTimeout(pr, ms, what) {
+        return new Promise(function (res, rej) {
+          var t = setTimeout(function () { rej(new Error('«' + what + '» non risponde da ' + Math.round(ms / 1000) + ' secondi (disco lento o scollegato, file in iCloud non scaricato?)')); }, ms);
+          pr.then(function (v) { clearTimeout(t); res(v); }, function (e) { clearTimeout(t); rej(e); });
+        });
+      }
+      function bitmapOf(pid, need) {
+        var ph = session.byId[pid];
+        return withTimeout(session.fileOf(ph).then(function (f) {
+          return Exporter.decodeFor(f, need && Object.assign({ ar: session.arOf(pid) }, need));
+        }), 180000, ph.name).catch(function (e) {
+          if (e && e.name === 'AbortError') throw e;
+          var e2 = new Error('foto «' + ph.name + '»: ' + Store.explain(e)); e2.name = e.name; throw e2;
+        });
       }
       function release(pid, bmp) { bmp.close(); }
+      function free(cv) { try { cv.width = 1; cv.height = 1; } catch (e) { } }   // libera subito la memoria della tavola
       var arOf = function (pid) { return session.arOf(pid); };
       var chain = target.then(function (outDir) {
         var c = Promise.resolve();
         if (o.jpg) list.forEach(function (i) {
           c = c.then(function () {
-            setRun({ step: step, steps: steps, label: 'Tavola ' + (i + 1) + ' di ' + p.spreads.length + ' (JPG)' });
+            show('Tavola ' + (i + 1) + ' di ' + p.spreads.length + ' (JPG)');
             var sp = p.spreads[i];
-            return Exporter.renderSpread({ spread: sp, size: p.size, dpi: 300, arOf: arOf, getBitmap: bitmapOf, release: release, styleOf: styleOfFor(sp) })
-              .then(function (cv) { return Exporter.canvasToJpeg(cv, o.quality / 100, 300); })
+            return Exporter.renderSpread({ spread: sp, size: p.size, dpi: 300, arOf: arOf, getBitmap: bitmapOf, release: release, styleOf: styleOfFor(sp), onPhoto: onPhoto })
+              .then(function (cv) { job.photo = 'salvataggio del JPG'; setRun({ step: step, steps: steps, label: job.label, photo: job.photo }); return Exporter.canvasToJpeg(cv, o.quality / 100, 300).then(function (b) { free(cv); return b; }); })
               .then(function (blob) { return Store.writeFile(outDir, o.prefix + String(i + 1).padStart(digits, '0') + '.jpg', blob); })
-              .then(function () { step++; });
+              .then(function () { step++; job.photo = ''; }, function (e) { if (!e || e.name === 'AbortError') throw e; var e2 = new Error('tavola ' + (i + 1) + ', ' + (e instanceof DOMException ? Store.explain(e) : e.message)); e2.name = e.name; throw e2; });
           });
         });
         if (o.pdf) {
           var pages = [];
           p.spreads.forEach(function (sp, i) {
             c = c.then(function () {
-              setRun({ step: step, steps: steps, label: 'Provino: tavola ' + (i + 1) + ' di ' + p.spreads.length });
+              show('Provino: tavola ' + (i + 1) + ' di ' + p.spreads.length);
               var thumbBmp = function (pid) {
                 var url = session.previews[pid] || session.thumbs[pid];
                 var ph = session.byId[pid];
@@ -992,8 +1024,8 @@
                 return src.then(function (b) { return createImageBitmap(b); });
               };
               var pq = PROOF[o.pdfq] || PROOF.media;
-              return Exporter.renderSpread({ spread: sp, size: p.size, dpi: pq.dpi, arOf: arOf, getBitmap: pq.orig ? bitmapOf : thumbBmp, release: release, styleOf: styleOfFor(sp) })
-                .then(function (cv) { return cv.convertToBlob({ type: 'image/jpeg', quality: pq.q }); })
+              return Exporter.renderSpread({ spread: sp, size: p.size, dpi: pq.dpi, arOf: arOf, getBitmap: pq.orig ? bitmapOf : thumbBmp, release: release, styleOf: styleOfFor(sp), onPhoto: onPhoto })
+                .then(function (cv) { return cv.convertToBlob({ type: 'image/jpeg', quality: pq.q }).then(function (b) { free(cv); return b; }); })
                 .then(function (b) { return b.arrayBuffer(); })
                 .then(function (buf) { pages.push({ jpeg: new Uint8Array(buf), wPt: p.size.w / 2.54 * 72, hPt: p.size.h / 2.54 * 72 }); step++; });
             });
@@ -1006,13 +1038,18 @@
       });
       var names = list.map(function (i) { return o.prefix + String(i + 1).padStart(digits, '0') + '.jpg'; });
       var pdfName = p.name.replace(/[\/\\:*?"<>|]/g, '-') + ' - provino.pdf';
-      chain.then(function (outDir) {
+      Promise.race([chain, stopped]).then(function (outDir) {
         return Promise.all([o.jpg ? folderPath(outDir) : null, o.pdf ? folderPath(session.service) : null]).then(function (paths) { return { outDir: outDir, paths: paths }; });
       }).then(function (res) {
         var outDir = res.outDir;
         setRun({ done: true, outDir: o.jpg ? outDir : null, names: o.jpg ? names : null, pdfName: o.pdf ? pdfName : null, jpgPath: res.paths[0], pdfPath: res.paths[1], msg: (o.jpg ? list.length + ' tavole JPG in «' + outDir.name + '»' : '') + (o.jpg && o.pdf ? ' · ' : '') + (o.pdf ? 'provino PDF in «' + session.service.name + '»' : '') });
-      }).catch(function (e) { console.error(e); setRun({ error: 'Esportazione interrotta: ' + e.message }); });
+      }).catch(function (e) {
+        console.error(e);
+        if (e && e.name === 'AbortError') setRun({ error: 'Esportazione interrotta. I file già salvati restano nella cartella.' });
+        else setRun({ error: 'Esportazione interrotta: ' + (e && e.message ? e.message : Store.explain(e)) });
+      }).then(function () { if (jobRef.current === job) jobRef.current = null; });
     }
+    function stopExport() { var j = jobRef.current; if (j) { j.stop = true; if (j.abort) j.abort(); } }
 
     function pickOut() {
       Store.pickDirectory({ startIn: session.service }).then(setDir).catch(function () { });
@@ -1065,12 +1102,14 @@
                 <button class="btn small ${run.jpgPath ? '' : 'primary'}" onClick=${openPdf}>Apri provino</button></div>` : null}
               <span class="muted small">Chrome non può aprire il Finder: le tavole si vedono qui e il percorso ti dice dove trovarle sul disco.</span>
             </div>` : null}
-          ${busy ? html`<div class="progress"><div style=${{ width: (run.step / run.steps * 100) + '%' }}></div></div><span class="muted small">${run.label}</span>` : null}
+          ${busy ? html`<div class="progress"><div style=${{ width: (run.step / run.steps * 100) + '%' }}></div></div>
+            <span class="muted small">${run.label}${run.photo ? ' · ' + run.photo : ''}</span>
+            ${slow >= (root.__capSlowAfter || 45) ? html`<span class="slowmsg small">Ci sta mettendo molto (${slow} s su questo passaggio). Con foto molto grandi o un Mac con poca memoria è normale che vada piano; se resta fermo qui, premi «Interrompi» e prova con meno tavole alla volta (campo «Tavole», es. 1-10).</span>` : null}` : null}
         </div>` : null}
         ${viewing && run && run.outDir ? html`<${ExportViewer} dir=${run.outDir} names=${run.names} path=${run.jpgPath} onClose=${function () { setViewing(false); }} />` : null}
         <div class="modal-foot">
           <span class="grow"></span>
-          <button class="btn" onClick=${props.onClose} disabled=${busy}>${run && run.done ? 'Chiudi' : 'Annulla'}</button>
+          ${busy ? html`<button class="btn" onClick=${stopExport}>Interrompi</button>` : html`<button class="btn" onClick=${props.onClose}>${run && run.done ? 'Chiudi' : 'Annulla'}</button>`}
           ${!(run && run.done) ? html`<button class="btn primary" onClick=${go} disabled=${busy || (!o.jpg && !o.pdf)}>Esporta</button>` : null}
         </div>
       </div>

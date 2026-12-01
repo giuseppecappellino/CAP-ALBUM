@@ -1,4 +1,4 @@
-CAP ALBUM (Impaginatore) — versione 0.8.1 (01/12/2026)
+CAP ALBUM (Impaginatore) — versione 0.8.2 (01/12/2026)
 ================================================
 
 COME SI APRE
@@ -277,3 +277,14 @@ SE L'IMPORTAZIONE DELLE FOTO NON VA (es. su un altro Mac)
 - Dopo ogni importazione un riquadro in alto dice quante foto sono entrate, quali no e
   perche'. Se c'e' un problema premi "Copia dettagli" e incolla il testo in un messaggio
   a chi ti aiuta: contiene versione del programma, browser e i file con errore.
+
+SE L'ESPORTAZIONE SEMBRA BLOCCATA
+- Durante l'esportazione vedi la tavola e la FOTO su cui sta lavorando (es. "DSC_0412.jpg
+  (2 di 5)"): se il nome cambia, sta andando avanti.
+- Le foto vengono lette gia' ridotte alla misura che serve nella tavola: molto meno
+  memoria e molto piu' veloce, soprattutto con foto da 40+ MP o Mac con 8 GB.
+- Se un passaggio dura piu' di 45 secondi compare un avviso. "Interrompi" ferma subito;
+  le tavole gia' salvate restano nella cartella. Puoi esportare a blocchi (campo "Tavole",
+  es. 1-10, poi 11-20).
+- Se una foto non si trova o non si legge, l'errore dice tavola, nome della foto e motivo
+  (disco scollegato, foto spostata, file ancora in iCloud...).

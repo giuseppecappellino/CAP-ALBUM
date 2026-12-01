@@ -119,7 +119,7 @@ async def main():
             # 4) aggiungi foglio: dopo quello aperto, anche dal pannello a sinistra
             n0 = len(album['spreads'])
             await page.locator('.stage .spread > .ph').first.wait_for()
-            await page.click('.tools >> text=+ Aggiungi'); await page.wait_for_timeout(500)
+            await page.click('.tools >> text=+ Nuovo'); await page.wait_for_timeout(500)
             check(await page.locator('.stage .spread > .ph').count()==0, 'il pulsante nel pannello a sinistra apre un foglio vuoto')
             await page.wait_for_timeout(1500)
             album = json.loads(base64.b64decode(await page.evaluate("window.__readFile(['Matrimonio Test','Matrimonio Test.album'])")))

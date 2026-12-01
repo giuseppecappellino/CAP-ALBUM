@@ -34,7 +34,7 @@ async def main():
             check(await name()=='DSC1004.jpg', 'clic + spazio apre l’anteprima della foto (%s)' % await name())
             await page.wait_for_function("() => { const i=document.querySelector('.look-img img'); return i && i.naturalWidth >= 1000; }", timeout=20000)
             sz = await page.evaluate("() => { const i=document.querySelector('.look-img img'); const r=i.getBoundingClientRect(); return {nw:i.naturalWidth, nh:i.naturalHeight, w:r.width, h:r.height}; }")
-            check(sz['nh'] >= 1700 and sz['h'] > 650, 'anteprima nitida (sorgente %dx%d) e grande sullo schermo (%dx%d px)' % (sz['nw'], sz['nh'], sz['w'], sz['h']))
+            check(max(sz['nw'], sz['nh']) >= 1700 and sz['h'] > 650, 'anteprima nitida (sorgente %dx%d) e grande sullo schermo (%dx%d px)' % (sz['nw'], sz['nh'], sz['w'], sz['h']))
             await page.screenshot(path=OUT+'/01-anteprima.png')
             # frecce
             await page.keyboard.press('ArrowRight'); await page.wait_for_timeout(300)

@@ -401,8 +401,9 @@
     return this.locateOrAdd(dir).then(function (loc) {
       var prefix = loc.rel.length ? loc.rel.join('/') + '/' : '';
       return Store.scanJpegs(dir, prefix).then(function (files) {
+        var other = files.other, skipped = files.skippedDirs;
         if (loc.src === 'svc') files = files.filter(function (f) { return !SKIP_DIRS[f.path.split('/')[0]]; });
-        return self.addFiles(loc.src, files);
+        return self.addFiles(loc.src, files).then(function (r) { r.other = other; r.skippedDirs = skipped; return r; });
       });
     });
   };
@@ -449,13 +450,13 @@
         }, Promise.resolve());
       });
     }).then(function () {
-      var total = { added: 0, found: 0, ids: [] };
+      var total = { added: 0, found: 0, ids: [], failed: [] };
       return groups.reduce(function (pr, g) {
         return pr.then(function () {
           return self.locateOrAdd(g.dir).then(function (loc) {
             var prefix = loc.rel.length ? loc.rel.join('/') + '/' : '';
             return self.addFiles(loc.src, g.files.map(function (fh) { return { path: prefix + fh.name, handle: fh }; }));
-          }).then(function (r) { total.added += r.added; total.found += r.found; total.ids = total.ids.concat(r.ids || []); });
+          }).then(function (r) { total.added += r.added; total.found += r.found; total.ids = total.ids.concat(r.ids || []); total.failed = total.failed.concat(r.failed || []); });
         });
       }, Promise.resolve()).then(function () { return total; });
     });
@@ -466,9 +467,9 @@
     var self = this, p = this.project;
     var known = {}; p.photos.forEach(function (ph) { known[(ph.src || 'svc') + '|' + ph.path] = 1; });
     var fresh = files.filter(function (f) { return !known[srcId + '|' + f.path]; });
-    if (!fresh.length) { self.changed(); return Promise.resolve({ added: 0, found: files.length, ids: [] }); }
+    if (!fresh.length) { self.changed(); return Promise.resolve({ added: 0, found: files.length, ids: [], failed: [] }); }
     return Store.cacheDir(self.service).then(function (cache) {
-      var added = [], n = 0;
+      var added = [], n = 0, fails = [];
       self.progress = { label: 'Importazione foto', done: 0, total: fresh.length }; self.notify();
       return Store.pool(fresh, 3, function (f) {
         return f.handle.getFile().then(function (file) {
@@ -481,13 +482,15 @@
       }, function (done, total) {
         self.progress = { label: 'Importazione foto', done: done, total: total };
         if (++n % 10 === 0 || done === total) self.notify();
-      }).then(function () {
+      }, fails).then(function () {
         added.forEach(function (ph) { p.photos.push(ph); self.byId[ph.id] = ph; });
         p.photos.sort(function (a, b) { return a.name.localeCompare(b.name, undefined, { numeric: true }) || a.path.localeCompare(b.path); });
         self.progress = null;
         self.thumbsVersion = (self.thumbsVersion || 0) + 1;
         self.changed();
-        return { added: added.length, found: files.length, ids: added.map(function (ph) { return ph.id; }) };
+        return { added: added.length, found: files.length, ids: added.map(function (ph) { return ph.id; }),
+          failed: fails.map(function (f) { return { path: f.item.path, why: Store.explain(f.error), name: f.error && f.error.name }; }),
+          cacheReadOnly: cache.readOnly || !!Store.cacheProblem() };
       });
     }, function (e) { self.progress = null; self.notify(); throw e; });
   };

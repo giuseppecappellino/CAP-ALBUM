@@ -1,4 +1,4 @@
-CAP ALBUM (Impaginatore) — versione 0.8.0 (16/11/2026)
+CAP ALBUM (Impaginatore) — versione 0.8.1 (01/12/2026)
 ================================================
 
 COME SI APRE
@@ -261,3 +261,19 @@ DOVE FINISCONO I FILE (nella cartella del servizio)
   Tavole stampa/             i JPG per il laboratorio
   Nome - provino.pdf         il provino per il cliente
   Le foto restano dove sono: il progetto le collega, non le copia.
+
+SE L'IMPORTAZIONE DELLE FOTO NON VA (es. su un altro Mac)
+- Usa GOOGLE CHROME aggiornato (o Microsoft Edge). Safari, Firefox, Brave, iPad e
+  telefoni non possono lavorare con le cartelle: il programma lo dice gia' all'apertura.
+- Alla domanda di Chrome sulla cartella rispondi "Modifica file" / "Consenti".
+- Chrome NON permette di scegliere: la cartella Inizio intera, Libreria, la libreria di
+  Foto di Apple, iCloud Drive. Metti le foto in una cartella normale (Immagini, Documenti,
+  Scrivania o un disco esterno).
+- Formati: si importano solo JPEG. HEIC (iPhone), PNG, TIFF e RAW vengono contati e
+  segnalati: esportali in JPEG (es. da Lightroom) e importa quelli.
+- Dischi formattati per Windows (NTFS) sul Mac sono in SOLA LETTURA: le foto si possono
+  importare, ma la cartella del servizio (dove si salva il progetto) deve stare su un
+  disco scrivibile.
+- Dopo ogni importazione un riquadro in alto dice quante foto sono entrate, quali no e
+  perche'. Se c'e' un problema premi "Copia dettagli" e incolla il testo in un messaggio
+  a chi ti aiuta: contiene versione del programma, browser e i file con errore.

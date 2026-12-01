@@ -1336,7 +1336,8 @@
     var ms = useState(''), msg = ms[0], setMsg = ms[1];
     var stageRef = useRef(null), spreadRef = useRef(null), api = useRef({}), lastClick = useRef(null), sliding = useRef(false);
     var sz = useState({ w: 1000, h: 400 }), stage = sz[0], setStage = sz[1];
-    var ph0 = useState(function () { var v = 0; try { v = parseInt(localStorage.getItem('impaginatore.panel'), 10); } catch (e) { } return v > 0 ? v : Math.round(Math.min(320, Math.max(150, root.innerHeight * 0.32))); });
+    var ph0 = useState(function () { var v = 0; try { v = parseInt(localStorage.getItem('impaginatore.panel'), 10); } catch (e) { } var maxH = Math.round(root.innerHeight * 0.45);   // salvato su uno schermo grande: su uno piccolo non deve schiacciare la tavola
+      return v > 0 ? Math.min(v, Math.max(150, maxH)) : Math.round(Math.min(320, Math.max(150, root.innerHeight * 0.32))); });
     var panelH = ph0[0], setPanelH = ph0[1];
     var panelHRef = useRef(panelH); panelHRef.current = panelH;
     var dk = useState(function () { var v = ''; try { v = localStorage.getItem('impaginatore.dock'); } catch (e) { } return v === 'right' ? 'right' : 'bottom'; });
@@ -2245,28 +2246,60 @@
 
     // capitolo aperto nella libreria: le foto importate ci finiscono dentro
     function openChapter() { var c = filt.chapter; return c && c !== 'all' ? p.chapters.filter(function (x) { return x.id === c; })[0] || null : null; }
+    // Esito dell'importazione: resta visibile finche' non lo chiudi, con i dettagli da copiare
+    var rp = useState(null), report = rp[0], setReport = rp[1];
     function importDone(r, where, chap) {
+      var lines = [], warn = false;
+      if (r.failed && r.failed.length) {
+        warn = true;
+        var byWhy = {};
+        r.failed.forEach(function (f) { (byWhy[f.why] = byWhy[f.why] || []).push(f.path); });
+        Object.keys(byWhy).forEach(function (why) {
+          var list = byWhy[why];
+          lines.push(list.length + (list.length === 1 ? ' foto non importata: ' : ' foto non importate: ') + why + ' (' + list.slice(0, 3).join(', ') + (list.length > 3 ? '…' : '') + ')');
+        });
+      }
+      if (r.other && Object.keys(r.other).length) {
+        warn = warn || !r.found;
+        lines.push('Il programma importa solo JPEG. Nella cartella ci sono anche: ' + Object.keys(r.other).map(function (k) { return r.other[k] + ' ' + k; }).join(', ') + '. Esportale in JPEG (es. da Lightroom) e importa quelle.');
+      }
+      if (r.skippedDirs && r.skippedDirs.length) { warn = true; lines.push('Sottocartelle non leggibili, saltate: ' + r.skippedDirs.slice(0, 4).join(', ') + (r.skippedDirs.length > 4 ? '…' : '')); }
+      if (r.cacheReadOnly) lines.push('Nota: la cartella del servizio non è scrivibile, le miniature non vengono salvate (alla prossima apertura si ricreano). Controlla che il disco non sia in sola lettura.');
+      if (lines.length) setReport({ warn: warn, title: r.added ? r.added + (r.added === 1 ? ' foto importata' : ' foto importate') + where : 'Nessuna foto importata' + where, lines: lines,
+        detail: r.failed && r.failed.map(function (f) { return f.path + ' — ' + (f.name || '') + ' — ' + f.why; }).join('\n') });
       if (chap && r.ids && r.ids.length) {
         var set = {}; r.ids.forEach(function (id) { set[id] = 1; });
         p.photos.forEach(function (ph) { if (set[ph.id]) ph.chapter = chap.id; });
         session.changed();
         where += ' nel capitolo «' + chap.name + '»';
       }
-      flash(r.added ? r.added + (r.added === 1 ? ' foto importata' : ' foto importate') + where : (r.found ? 'Nessuna foto nuova: erano già nel progetto' : 'Nessun JPEG trovato in questa cartella'));
+      var failedN = (r.failed || []).length;
+      if (lines.length) { if (chap && r.ids && r.ids.length) setReport(function (o) { return o && Object.assign({}, o, { title: o.title + ' nel capitolo «' + chap.name + '»' }); }); return; }   // c'e' gia' il riquadro con l'esito
+      flash(r.added ? r.added + (r.added === 1 ? ' foto importata' : ' foto importate') + where
+        : failedN ? 'Nessuna foto importata: vedi il messaggio in alto'
+        : (r.found ? 'Nessuna foto nuova: erano già nel progetto' : 'Nessun JPEG trovato in questa cartella'));
     }
     function importFail(e) {
-      if (e && e.name !== 'AbortError') flash('Importazione non riuscita: ' + e.message);
+      if (!e || e.name === 'AbortError') return;
+      console.error('Importazione non riuscita', e);
+      setReport({ warn: true, title: 'Importazione non riuscita', lines: [Store.explain(e)], detail: (e.name || '') + ': ' + (e.message || e) + (e.stack ? '\n' + e.stack.split('\n').slice(0, 4).join('\n') : '') });
+    }
+    function copyReport() {
+      var v = (document.querySelector('script[src*="js/app.js"]') || {}).src || '';
+      var txt = ['CAP Album ' + ((/v=([\d.]+)/.exec(v) || [])[1] || '?'), navigator.userAgent, location.href, '', report.title].concat(report.lines).concat(report.detail ? ['', report.detail] : []).join('\n');
+      if (navigator.clipboard) navigator.clipboard.writeText(txt).then(function () { flash('Dettagli copiati: incollali in un messaggio'); }, function () { root.prompt('Copia questo testo', txt); });
+      else root.prompt('Copia questo testo', txt);
     }
     // Cartella intera
     function importPhotos(win) {
-      var chap = openChapter();
+      var chap = openChapter(); setReport(null);
       Store.pickDirectory({ startIn: session.service, win: win || null }).then(function (d) {
         return session.importFolder(d).then(function (r) { importDone(r, ' da «' + d.name + '»', chap); });
       }).catch(importFail);
     }
     // Foto singole, scelte file per file
     function importSingles(win) {
-      var chap = openChapter();
+      var chap = openChapter(); setReport(null);
       Store.pickFiles({ startIn: session.service, win: win || null }).then(function (handles) {
         if (!handles || !handles.length) return;
         return session.importFiles(handles, function (fh, n) {
@@ -2380,7 +2413,7 @@
       </div>`;
     };
 
-    var rows = '52px ' + (problems.length ? 'auto ' : '') + 'minmax(0, 1fr) 54px';
+    var rows = '52px ' + (report ? 'auto ' : '') + (problems.length ? 'auto ' : '') + 'minmax(0, 1fr) 54px';
     var gridStyle = detached ? { gridTemplateRows: rows } : dock === 'right'
       ? { gridTemplateRows: rows, gridTemplateColumns: 'minmax(0, 1fr) ' + panelW + 'px' }
       : { gridTemplateRows: rows + ' ' + panelH + 'px' };
@@ -2403,6 +2436,11 @@
         ${session.progress ? html`<span class="muted small">${session.progress.label} ${session.progress.done}/${session.progress.total}</span>` : null}
         <button class="btn primary" onClick=${function () { setDialog('export'); }}>Esporta</button>
       </header>
+      ${report ? html`<div class=${'impreport' + (report.warn ? ' warn' : '')} role="status">
+        <div class="imp-body"><strong>${report.title}</strong>${report.lines.map(function (l, i) { return html`<span key=${i}>${l}</span>`; })}</div>
+        <div class="imp-btns">${report.warn ? html`<button class="btn small" onClick=${copyReport} title="Copia i dettagli tecnici per mandarli a chi ti aiuta">Copia dettagli</button>` : null}
+          <button class="icon-btn" aria-label="Chiudi" onClick=${function () { setReport(null); }}>×</button></div>
+      </div>` : null}
       ${problems.length ? html`<div class="srcbar">${problems.map(function (s) {
         var locked = session.srcState[s.id] === 'locked';
         return html`<span key=${s.id}>Cartella foto «${s.name}» ${locked ? 'da riattivare' : 'non trovata'}</span><button class="btn small" onClick=${function () { fixSource(s); }}>${locked ? 'Riattiva' : 'Ricollega…'}</button>`;
@@ -2421,7 +2459,7 @@
           </div>
           <button class=${cls('tool', addText && 'on')} onClick=${function () { setAddText(!addText); setSelIds([]); setTextSel(null); }} title="Aggiungi un testo: poi clic sulla tavola dove metterlo (T)"><span>Testo</span><strong>T  Aggiungi</strong></button>
           <div class="tool-row">
-            <button class="tool" onClick=${addSpread} title="Aggiungi un foglio subito dopo questo (N)"><span>Foglio</span><strong>+ Aggiungi</strong></button>
+            <button class="tool" onClick=${addSpread} title="Aggiungi un foglio subito dopo questo (N)"><span>Foglio</span><strong>+ Nuovo</strong></button>
             <button class="tool" onClick=${swapPages} title="Inverti le due pagine: la sinistra va a destra e viceversa (I)"><span>Pagine</span><strong>⇄ Inverti</strong></button>
           </div>
           <label class="tool"><span>Allinea</span>
@@ -2622,7 +2660,17 @@
   function App() {
     var vs = useState({ view: 'list' }), v = vs[0], setV = vs[1];
     if (!Store.supported()) {
-      return html`<div class="unsupported"><h1>Apri l’impaginatore con Google Chrome</h1><p>Questo browser non permette di lavorare con le cartelle del Mac. Apri <b>index.html</b> con Chrome (o Microsoft Edge).</p></div>`;
+      var ua = navigator.userAgent, why;
+      var touch = /iPad|iPhone|Android/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+      if (touch) why = 'Su iPad, iPhone e telefoni Android i browser non possono lavorare con le cartelle: l’impaginatore funziona solo su computer (Mac o Windows).';
+      else if (navigator.brave) why = 'Brave blocca l’accesso alle cartelle. Usa Google Chrome, oppure in Brave apri brave://flags, cerca «File System Access API», mettilo su Enabled e riavvia.';
+      else if (/Firefox\//.test(ua)) why = 'Firefox non permette ai siti di lavorare con le cartelle del computer.';
+      else if (/Safari\//.test(ua) && !/Chrome|Chromium|Edg\//.test(ua)) why = 'Safari non permette ai siti di lavorare con le cartelle del Mac.';
+      else if (!root.isSecureContext) why = 'La pagina è aperta da un indirizzo non sicuro: aprila da https://giuseppecappellino.github.io/CAP-ALBUM/';
+      else why = 'Questo browser (o questa versione) non permette di lavorare con le cartelle del computer. Aggiorna Chrome all’ultima versione.';
+      return html`<div class="unsupported"><h1>Apri l’impaginatore con Google Chrome</h1><p>${why}</p>
+        <p>Indirizzo: <b>https://giuseppecappellino.github.io/CAP-ALBUM/</b> — poi menu ⋮ › Trasmetti, salva e condividi › Installa pagina come app.</p>
+        <p class="muted small">Funziona con Google Chrome o Microsoft Edge aggiornati, su Mac e Windows.</p></div>`;
     }
     if (v.view === 'editor') return html`<${Editor} session=${v.session} key=${v.session.entryId} onClose=${function () { setV({ view: 'list' }); }} />`;
     return html`<div>

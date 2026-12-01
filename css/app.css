@@ -442,3 +442,30 @@ body.libwin #lib { height: 100vh; }
 .dropzone .drophint { left: 50%; top: 50%; }
 .drophint.soft { animation: none; text-align: center; }
 .drophint.soft em { display: block; font-style: normal; font-weight: 400; font-size: 10.5px; color: #bbb; margin-top: 1px; }
+/* esito dell'importazione (resta finche' non si chiude) */
+.impreport { display: flex; align-items: flex-start; gap: 12px; padding: 9px 18px; background: #1f2a22; color: #cfe8d6; font-size: 13px; border-bottom: 1px solid var(--line); animation: fadeIn .4s var(--ease); }
+.impreport.warn { background: #3a2a1a; color: #f3c98f; }
+.impreport .imp-body { flex: 1; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.impreport .imp-body span { line-height: 1.4; overflow-wrap: anywhere; }
+.impreport .imp-btns { display: flex; gap: 6px; align-items: center; flex-shrink: 0; }
+.editor.dock-right > .impreport { grid-column: 1 / -1; }
+/* schermi bassi (MacBook 13", portatili 1366x768, Windows con scala 125-150%): strumenti piu' compatti */
+@media (max-height: 860px) {
+  .tools { gap: 3px; padding: 6px; }
+  .tool { min-height: 29px; padding: 2px 4px; gap: 1px; }
+  .tool > span:first-child { font-size: 8.5px; }
+  .tool strong { font-size: 11.5px; }
+  .tool.slider { padding: 3px 7px 2px; gap: 0; }
+  .tool.slider input[type=range] { height: 14px; margin-top: 0; }
+  .tool.mini { min-height: 26px; }
+  .tool.sq { min-height: 32px; }
+}
+/* se gli strumenti non ci stanno tutti, un'ombra in basso/in alto dice che si puo' scorrere */
+.tools {
+  background:
+    linear-gradient(var(--bg) 30%, rgba(0,0,0,0)) top / 100% 28px no-repeat local,
+    linear-gradient(rgba(0,0,0,0), var(--bg) 70%) bottom / 100% 28px no-repeat local,
+    radial-gradient(farthest-side at 50% 0, rgba(0,0,0,.55), rgba(0,0,0,0)) top / 100% 12px no-repeat scroll,
+    radial-gradient(farthest-side at 50% 100%, rgba(0,0,0,.55), rgba(0,0,0,0)) bottom / 100% 12px no-repeat scroll;
+  scrollbar-width: thin;
+}

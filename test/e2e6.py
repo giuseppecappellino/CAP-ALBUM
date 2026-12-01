@@ -71,7 +71,7 @@ async def main():
             await page.click('.photos-bar >> text=Importa foto singole'); await page.wait_for_selector('.modal.askdir')
             await page.evaluate("window.__pickQueue.push(async () => (await navigator.storage.getDirectory()).getDirectoryHandle('Altro'))")
             await page.click('.modal.askdir >> text=Conferma cartella…'); await page.wait_for_timeout(700)
-            t = await page.locator('.toast').text_content()
+            t = await page.locator('.impreport').text_content()
             check('non contiene' in t and await page.locator('.tile').count()==4, 'cartella sbagliata: avviso e nessuna importazione (%s)' % t)
             # 6) annulla
             await page.evaluate("window.__fileQueue.push(() => window.__files(['Terza'], ['Y'+%r]))" % PHOTOS[3])

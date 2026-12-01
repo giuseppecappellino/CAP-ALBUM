@@ -100,8 +100,10 @@
   }
 
   // Elenca i JPEG in una cartella e nelle sottocartelle.
+  var OTHER_IMG = /\.(heic|heif|png|tiff?|webp|avif|cr2|cr3|nef|arw|raf|orf|rw2|dng|psd)$/i;
   function scanJpegs(dir, prefix, out) {
     out = out || [];
+    if (!out.other) out.other = {};
     var it = dir.values();
     function step() {
       return it.next().then(function (r) {
@@ -110,13 +112,18 @@
         if (h.name.charAt(0) === '.') return step();
         if (h.kind === 'file') {
           if (/\.jpe?g$/i.test(h.name)) out.push({ path: prefix + h.name, handle: h });
+          else { var m = OTHER_IMG.exec(h.name); if (m) { var ext = m[1].toUpperCase().replace('TIF', 'TIFF').replace('TIFFF', 'TIFF').replace('HEIF', 'HEIC'); out.other[ext] = (out.other[ext] || 0) + 1; } }
           return step();
         }
-        return scanJpegs(h, prefix + h.name + '/', out).then(step);
+        // una sottocartella illeggibile (permessi, disco di rete) non blocca tutta l'importazione
+        return scanJpegs(h, prefix + h.name + '/', out).catch(function (e) { (out.skippedDirs = out.skippedDirs || []).push(prefix + h.name); console.warn('Cartella saltata', h.name, e); }).then(step);
       });
     }
     return step().then(function () {
-      return out.sort(function (a, b) { return a.path.localeCompare(b.path, undefined, { numeric: true }); });
+      var other = out.other, skipped = out.skippedDirs;
+      out.sort(function (a, b) { return a.path.localeCompare(b.path, undefined, { numeric: true }); });
+      out.other = other; out.skippedDirs = skipped;
+      return out;
     });
   }
 
@@ -182,7 +189,22 @@
   // la versione con oggetti rimossi ha una chiave sua: miniature e anteprime si rigenerano
   function photoKey(ph) { return hash((ph.src && ph.src !== 'svc' ? ph.src + ':' : '') + ph.path + '|' + ph.size + '|' + ph.lastModified + (ph.erase && ph.erase.k ? '|e' + ph.erase.k : '')); }
 
-  function cacheDir(service) { return dirAt(service, [CACHE_DIR, 'cache'], true); }
+  // Cartella della cache. Se non si puo' scrivere (disco in sola lettura, permessi) si lavora lo stesso:
+  // le miniature restano solo in memoria e vengono ricreate alla prossima apertura.
+  var NO_CACHE = { getFileHandle: function () { return Promise.reject(new Error('cache non disponibile')); }, readOnly: true };
+  var cacheProblem = null;
+  function cacheDir(service) {
+    return dirAt(service, [CACHE_DIR, 'cache'], true).catch(function (e) {
+      if (!cacheProblem) { cacheProblem = e; console.warn('Cache non scrivibile, miniature solo in memoria', e); }
+      return NO_CACHE;
+    });
+  }
+  function saveCache(cache, name, blob) {
+    if (cache.readOnly) return Promise.resolve(blob);
+    return writeFile(cache, name, blob).catch(function (e) {
+      if (!cacheProblem) { cacheProblem = e; console.warn('Miniatura non salvata nella cache', e); }
+    }).then(function () { return blob; });
+  }
 
   function resizeToJpeg(bitmap, maxEdge, quality) {
     var s = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
@@ -203,7 +225,7 @@
         ph.w = bmp.width; ph.h = bmp.height; ph.ar = bmp.width / bmp.height;
         return resizeToJpeg(bmp, THUMB_EDGE, 0.8).then(function (blob) {
           bmp.close();
-          return writeFile(cache, name, blob).then(function () { return blob; });
+          return saveCache(cache, name, blob);
         });
       });
     });
@@ -219,20 +241,35 @@
         return (getFile ? getFile() : fileAt(service, ph.path)).then(function (f) { return createImageBitmap(f); }).then(function (bmp) {
           return resizeToJpeg(bmp, edge, quality).then(function (blob) {
             bmp.close();
-            return writeFile(cache, name, blob).then(function () { return blob; });
+            return saveCache(cache, name, blob);
           });
         });
       });
     });
   }
 
+  // Spiegazione in italiano di un errore del browser (file system, decodifica immagini)
+  function explain(e) {
+    var n = e && e.name, m = (e && e.message) || String(e || '');
+    if (n === 'NotAllowedError') return 'Chrome non ha il permesso su questa cartella. Riprova e alla domanda di Chrome scegli «Modifica file» / «Consenti».';
+    if (n === 'SecurityError') return 'Chrome non permette di usare questa cartella (cartelle di sistema, Libreria, iCloud Drive o Foto di Apple). Sposta le foto in una cartella normale o su un disco esterno.';
+    if (n === 'NotReadableError') return 'Il file non si può leggere: disco scollegato, file ancora in iCloud (non scaricato) o file danneggiato.';
+    if (n === 'NotFoundError') return 'File o cartella non trovati: forse sono stati spostati o rinominati.';
+    if (n === 'NoModificationAllowedError' || n === 'InvalidModificationError') return 'Il disco è in sola lettura (es. disco formattato per Windows/NTFS o scheda bloccata).';
+    if (n === 'QuotaExceededError') return 'Spazio su disco esaurito.';
+    if (n === 'EncodingError' || /decode|source image|could not be decoded/i.test(m)) return 'Il file non è un JPEG leggibile (danneggiato o in un formato diverso, es. HEIC rinominato .jpg).';
+    if (n === 'InvalidStateError') return 'Il file è cambiato mentre veniva letto. Riprova.';
+    if (n === 'TypeError' && /showDirectoryPicker|showOpenFilePicker|not a function/i.test(m)) return 'Questo browser non permette di scegliere cartelle: usa Google Chrome aggiornato.';
+    return m || 'errore sconosciuto';
+  }
+
   // Esegue un lavoro su una lista con N operazioni in parallelo.
-  function pool(items, n, fn, onProgress) {
+  function pool(items, n, fn, onProgress, fails) {
     var i = 0, done = 0;
     function worker() {
       if (i >= items.length) return Promise.resolve();
       var k = i++;
-      return Promise.resolve().then(function () { return fn(items[k], k); }).catch(function (e) { console.warn('Errore su', items[k], e); })
+      return Promise.resolve().then(function () { return fn(items[k], k); }).catch(function (e) { console.warn('Errore su', items[k], e); if (fails) fails.push({ item: items[k], error: e }); })
         .then(function () { done++; if (onProgress) onProgress(done, items.length); return worker(); });
     }
     var ws = [];
@@ -244,7 +281,7 @@
     Projects: Projects, KV: KV, supported: supported, pickDirectory: pickDirectory, pickFiles: pickFiles, dirAt: dirAt, permission: permission,
     dirAt: dirAt, fileAt: fileAt, writeFile: writeFile, readText: readText, scanJpegs: scanJpegs,
     projectFileName: projectFileName, findAlbumFiles: findAlbumFiles, photoKey: photoKey,
-    cacheDir: cacheDir, thumbFor: thumbFor, thumbHiFor: thumbHiFor, previewFor: previewFor, THUMB_EDGE: THUMB_EDGE, pool: pool, hash: hash,
+    cacheDir: cacheDir, cacheProblem: function () { return cacheProblem; }, explain: explain, thumbFor: thumbFor, thumbHiFor: thumbHiFor, previewFor: previewFor, THUMB_EDGE: THUMB_EDGE, pool: pool, hash: hash,
     Roots: Roots, scanAlbums: scanAlbums
   };
 })(this);

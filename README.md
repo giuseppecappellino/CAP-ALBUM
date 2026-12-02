@@ -2,7 +2,7 @@
 
 Programma per impaginare album fotografici a mano, in modo veloce. Gira dentro Google Chrome e lavora direttamente sulle cartelle del Mac: le foto e i progetti restano sul tuo disco, qui c'è solo il programma.
 
-Versione attuale: **0.9.0** (2 dicembre 2026)
+Versione attuale: **0.10.0** (2 dicembre 2026)
 
 ## Come si apre
 
@@ -18,6 +18,7 @@ Le istruzioni complete e le scorciatoie sono in [`LEGGIMI.txt`](LEGGIMI.txt).
 
 - **Progetti**: misure in cm, pagina singola o tavola doppia, fogli, margini di sicurezza sul contorno esterno della tavola. Il progetto è un file `.album` nella cartella del servizio; le foto vengono collegate, non copiate, da qualsiasi cartella: una cartella intera o solo le foto scelte.
 - **Impaginazione manuale**: trascini le foto sulla tavola e le altre si risistemano senza essere ritagliate. Su una fascia stretta lungo il bordo di una foto la nuova entra accanto; in tutta la parte centrale sostituisce (dalla libreria) o scambia (dalla tavola), con un'etichetta che lo indica. Mentre trascini vedi l'anteprima, che cambia solo quando ti fermi su un punto, con movimenti lenti e morbidi.
+- **Modalità professionale** (tavola per tavola, tasto P): foto posizionate liberamente, anche sovrapposte, con maniglie, calamita (bordi, centri, piega, margini, stessa spaziatura), righelli e misure in cm, proporzioni, allinea e distribuisci, livelli, mano per spostare la foto nella cornice. La tavola resta così finché non la si modifica in automatico.
 - **Anteprima grande** nella libreria con la barra spaziatrice (← → per scorrere, Invio per aggiungere).
 - **Bordi tra le foto** trascinabili per cambiare forma e proporzioni.
 - **Regolazioni** per foto: esposizione, contrasto, temperatura e tinta, specchia e capovolgi; non distruttive e identiche in esportazione.

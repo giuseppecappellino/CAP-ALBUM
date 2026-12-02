@@ -1,4 +1,4 @@
-CAP ALBUM (Impaginatore) — versione 0.9.0 (02/12/2026)
+CAP ALBUM (Impaginatore) — versione 0.10.0 (02/12/2026)
 ================================================
 
 COME SI APRE
@@ -158,6 +158,35 @@ REGOLAZIONI (esposizione, contrasto, bilanciamento del bianco, tinta)
   "Ripristina" li toglie.
 - Il pulsante "Regola" ha una riga arancione sotto quando la foto e' regolata.
 
+MODALITA' PROFESSIONALE (foto libere sulla tavola, come la modalita' libera di AlbumTeller)
+- Si sceglie tavola per tavola: pulsante "Modalita' Professionale" nel pannello a sinistra
+  oppure tasto P. Si apre l'area di lavoro a tutto schermo con la tavola cosi' com'e'.
+- Seleziona (V): clic su una foto, Maiusc+clic per aggiungerne altre, trascinando sullo
+  sfondo selezioni con un rettangolo. Trascini per spostare: le foto possono stare anche
+  una sopra l'altra e intorno puo' restare bianco.
+- Maniglie: agli angoli e a meta' dei lati per cambiare la cornice (Maiusc sull'angolo =
+  stesse proporzioni). La foto riempie sempre la cornice, non si deforma.
+- Mano (H, o doppio clic sulla foto): sposti la foto DENTRO la cornice; la rotella la
+  ingrandisce. "Centra foto" la rimette centrata e senza zoom.
+- Calamita (M): mentre sposti o ridimensioni, i bordi e i centri si agganciano a bordi e
+  centri delle altre foto, alla piega, ai margini e al bordo della tavola (linee azzurre).
+  Propone anche la stessa spaziatura gia' usata fra altre foto (segni rosa).
+  Tieni premuto Alt per muovere senza aggancio.
+- Misure: durante lo spostamento compaiono X/Y in cm, durante il ridimensionamento la
+  misura. In alto i campi X, Y, L, A per misure esatte (cm). Righelli in cm (R).
+- Proporzioni: Come la foto, 1:1, 3:2, 2:3, 4:3, 3:4, 4:5, 5:4, 16:9 (stessa superficie).
+- Allinea: a sinistra/centro/destra, in alto/centro/in basso (una foto: nella sua pagina;
+  piu' foto: fra loro), distribuisci, stessa misura della prima.
+- Livelli: Avanti/Indietro (Cmd+] / Cmd+[), con Maiusc in primo piano / in fondo.
+- Frecce: spostano di 1 mm (Maiusc 1 cm). Canc toglie la foto dalla tavola.
+  Cmd+Z / Maiusc+Cmd+Z annullano dentro la modalita'. Zoom: Cmd+ / Cmd- / Cmd 0, pizzico.
+- "Conferma" (Invio) salva la tavola; "Annulla" (Esc) esce senza cambiare nulla.
+- Tornati all'impaginatore la tavola resta esattamente cosi' (contatore "pro"), anche in
+  esportazione. Si ricompone in automatico solo se la modifichi in modalita' automatica:
+  trascinare/aggiungere/togliere foto, cambiare combinazione, spacco o margine, Mescola,
+  Dividi. B/N, regolazioni, bordi, testi, ritaglio e Inverti pagine NON la ricompongono.
+  Cmd+Z riporta la versione professionale.
+
 TESTI
 - Pulsante "Testo / T Aggiungi" a sinistra (o tasto T), poi clic sulla tavola dove vuoi il testo:
   si apre la casella e scrivi subito (Invio = a capo). Esc o clic fuori per finire.
@@ -222,6 +251,7 @@ USARE IL PROGRAMMA SU PIU' MAC (con il disco che sposti)
 - Formati recenti/preferiti e dimensione dei pannelli restano separati per ogni Mac.
 
 SCORCIATOIE
+  P        modalita' professionale sulla tavola aperta
   W        pagina intera / formato originale
            (in pagina intera il cursore "Margine esterno" stringe tutte le foto verso
            l'interno; ha un valore suo, separato dal margine di "Formato")

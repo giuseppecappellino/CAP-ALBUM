@@ -529,11 +529,30 @@
     } else {
       region('S', spread.items, spread.s, 0, 0, size.w, size.h, spread.combo, half, spread.tree);
     }
+    // Modalita' professionale: la tavola ha posizioni libere (cm) per ogni foto, nell'ordine dei livelli.
+    // Valgono solo se coprono esattamente le foto della tavola; altrimenti si torna all'impaginazione automatica.
+    var fr = freeRects(spread);
+    if (fr) {
+      var byId2 = {}; spread.items.forEach(function (it) { byId2[it.id] = it; });
+      placed = fr.map(function (r) {
+        var it = byId2[r.id];
+        return { item: it, region: spread.split ? (it.side === 'R' ? 'R' : 'L') : 'S', x: r.x, y: r.y, w: r.w, h: r.h, free: true };
+      });
+      regions.forEach(function (rg) { rg.free = true; });
+      return { placed: placed, regions: regions, dividers: [], free: true };
+    }
     return { placed: placed, regions: regions, dividers: dividers };
+  }
+  function freeRects(spread) {
+    var f = spread && spread.free;
+    if (!f || !f.rects || f.rects.length !== spread.items.length || !spread.items.length) return null;
+    var ids = {}; spread.items.forEach(function (it) { ids[it.id] = 1; });
+    for (var i = 0; i < f.rects.length; i++) { var r = f.rects[i]; if (!ids[r.id] || !(r.w > 0) || !(r.h > 0)) return null; delete ids[r.id]; }
+    return f.rects;
   }
 
   var api = {
-    combos: combos, layoutSpread: layoutSpread, placeTree: placeTree, defaultStyle: defaultStyle, _compositions: compositions,
+    combos: combos, layoutSpread: layoutSpread, freeRects: freeRects, placeTree: placeTree, defaultStyle: defaultStyle, _compositions: compositions,
     ops: { clone: clone, toIdTree: toIdTree, leafIds: leafIds, sameIds: sameIds, nodeAt: nodeAt, normalize: normalize,
       removeLeaf: removeLeaf, insertAt: insertAt, appendLeaves: appendLeaves, swapLeaves: swapLeaves, replaceLeaf: replaceLeaf }
   };

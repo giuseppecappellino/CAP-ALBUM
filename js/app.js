@@ -27,6 +27,9 @@
   }
 
   // ---------- operazioni sulla tavola (usate sia per l'anteprima sia per il rilascio) ----------
+  // Modalita' professionale: una tavola con posizioni libere resta com'e' finche' non la si modifica
+  // in modalita' automatica (trascinare foto, combinazioni, spacco/margine, mescola, dividi...): allora si ricompone.
+  function clearFree(sp) { if (sp && sp.free) delete sp.free; }
   function regionOf(sp, item) { return sp.split ? (item.side === 'R' ? 'R' : 'L') : 'S'; }
   function itemsOf(sp, key) { return sp.items.filter(function (it) { return regionOf(sp, it) === key; }); }
   function currentTree(sp, key, size, arOf) {
@@ -35,6 +38,7 @@
     return r && r.tree ? O.clone(r.tree) : null;
   }
   function materialize(sp, key, size, arOf) {
+    clearFree(sp);
     var f = TREE_FIELD[key];
     var items = itemsOf(sp, key);
     if (sp[f] && items.length && O.sameIds(sp[f], items)) return;
@@ -73,6 +77,7 @@
   }
   // target: {kind:'edge'|'center'|'append', id, dir, side}; payload: drag
   function applyDrop(sp, t, payload, size, arOf) {
+    clearFree(sp);
     var tKey = sp.split ? (t.side === 'R' ? 'R' : 'L') : 'S';
     var tf = TREE_FIELD[tKey];
     var touched = [];
@@ -140,6 +145,7 @@
   function removeItem(sp, id, size, arOf) {
     var it = sp.items.filter(function (x) { return x.id === id; })[0];
     if (!it) return;
+    clearFree(sp);
     var key = regionOf(sp, it), f = TREE_FIELD[key];
     var custom = sp[f] && O.sameIds(sp[f], itemsOf(sp, key));
     sp.items = sp.items.filter(function (x) { return x.id !== id; });
@@ -296,7 +302,7 @@
               style=${{ left: (ox + cr.x + c[1] * cr.w) + 'px', top: (oy + cr.y + c[2] * cr.h) + 'px' }}
               onPointerDown=${function (e) { props.onCropCorner(c[0], e); }} onClick=${function (e) { e.stopPropagation(); }}></div>`;
           })}
-          ${[['n', .5, 0], ['s', .5, 1], ['w', 0, .5], ['e', 1, .5]].map(function (c) {
+          ${(lay.free ? [] : [['n', .5, 0], ['s', .5, 1], ['w', 0, .5], ['e', 1, .5]]).map(function (c) {
             return html`<div class=${'crop-side ' + c[0]} key=${c[0]} title="Trascina per tagliare da questo lato"
               style=${{ left: (ox + cr.x + c[1] * cr.w) + 'px', top: (oy + cr.y + c[2] * cr.h) + 'px' }}
               onPointerDown=${function (e) { props.onCropSide(c[0], e); }} onClick=${function (e) { e.stopPropagation(); }}></div>`;
@@ -1328,6 +1334,496 @@
     alta: { label: 'Alta', dpi: 160, q: 0.9, orig: true, note: 'molto nitido, file pesante, più lento' }
   };
 
+  // ======================================================================
+  // Modalita' professionale: foto posizionate liberamente sulla tavola
+  // (come la "modalita' libera" di AlbumTeller). Si lavora su una copia;
+  // "Conferma" la salva nella tavola, "Annulla" la butta.
+  // ======================================================================
+  var PRO_RATIOS = [['Libera', 0], ['Foto', -1], ['1:1', 1], ['3:2', 1.5], ['2:3', 2 / 3], ['4:3', 4 / 3], ['3:4', 0.75], ['4:5', 0.8], ['5:4', 1.25], ['16:9', 16 / 9]];
+  function r3(v) { return Math.round(v * 1000) / 1000; }
+
+  function ProEditor(props) {
+    var session = props.session, p = session.project, size = p.size, spread = props.spread;
+    var arOf = function (pid) { return session.arOf(pid); };
+    var W = size.w, H = size.h;
+    // stato di lavoro: foto (copia) e cornici in cm, nell'ordine dei livelli
+    var init = useRef(null);
+    if (!init.current) {
+      var lay0 = Layout.layoutSpread(spread, size, arOf);
+      init.current = { items: U.clone(spread.items), rects: lay0.placed.map(function (pl) { return { id: pl.item.id, x: r3(pl.x), y: r3(pl.y), w: r3(pl.w), h: r3(pl.h) }; }) };
+    }
+    var ds = useState(init.current), doc = ds[0], setDoc = ds[1];
+    var hs = useState({ undo: [], redo: [] }), hist = hs[0], setHist = hs[1];
+    var ss = useState([]), sel = ss[0], setSel = ss[1];
+    var ts = useState('select'), tool = ts[0], setTool = ts[1];
+    var zs = useState(1), zoom = zs[0], setZoom = zs[1];
+    var rs = useState(true), rulers = rs[0], setRulers = rs[1];
+    var ms = useState(true), magnet = ms[0], setMagnet = ms[1];
+    var gs = useState(null), guides = gs[0], setGuides = gs[1];      // { v: [x], h: [y], eq: [{x,y,w,h}], label }
+    var mq = useState(null), marquee = mq[0], setMarquee = mq[1];
+    var vs = useState({ w: 1200, h: 700 }), view = vs[0], setView = vs[1];
+    var menu = useState(null), openMenu = menu[0], setOpenMenu = menu[1];
+    var box = useRef(null), dragRef = useRef(null);
+    var dirty = hist.undo.length > 0;
+
+    useEffect(function () {
+      function fit() { var b = box.current; if (b) setView({ w: b.clientWidth, h: b.clientHeight }); }
+      fit(); root.addEventListener('resize', fit);
+      return function () { root.removeEventListener('resize', fit); };
+    }, []);
+    var fitScale = Math.max(2, Math.min((view.w - 140) / W, (view.h - 140) / H));
+    var scale = fitScale * zoom;
+    var PAD = 70;
+
+    function itemOf(id) { return doc.items.filter(function (it) { return it.id === id; })[0]; }
+    function rectOf(id) { return doc.rects.filter(function (r) { return r.id === id; })[0]; }
+    function snapshot() { return U.clone(doc); }
+    function change(fn, noHistory) {
+      var next = U.clone(doc);
+      fn(next);
+      if (!noHistory) setHist({ undo: hist.undo.concat([snapshot()]).slice(-80), redo: [] });
+      setDoc(next);
+    }
+    function undo() { if (!hist.undo.length) return; var prev = hist.undo[hist.undo.length - 1]; setHist({ undo: hist.undo.slice(0, -1), redo: hist.redo.concat([snapshot()]) }); setDoc(prev); }
+    function redo() { if (!hist.redo.length) return; var nx = hist.redo[hist.redo.length - 1]; setHist({ undo: hist.undo.concat([snapshot()]), redo: hist.redo.slice(0, -1) }); setDoc(nx); }
+
+    function confirm() {
+      var d = doc;
+      session.commit(function () {
+        spread.items = U.clone(d.items);
+        if (spread.split) {
+          // la pagina di ogni foto segue la posizione del suo centro
+          spread.items.forEach(function (it) { var r = d.rects.filter(function (x) { return x.id === it.id; })[0]; if (r) it.side = r.x + r.w / 2 < W / 2 ? 'L' : 'R'; });
+        }
+        spread.free = { rects: d.rects.map(function (r) { return { id: r.id, x: r3(r.x), y: r3(r.y), w: r3(r.w), h: r3(r.h) }; }) };
+        if (!spread.items.length) delete spread.free;
+      });
+      props.onClose(true);
+    }
+    function cancel() {
+      if (dirty && !root.confirm('Uscire dalla modalità professionale senza salvare le modifiche?')) return;
+      props.onClose(false);
+    }
+
+    // ---------- calamita: linee a cui agganciarsi ----------
+    function targets(excl) {
+      var st = spread.s || {}, m = st.mode === 'fill' ? (st.fmargin || 0) : (st.margin || 0);
+      var xs = [{ v: 0 }, { v: W }, { v: W / 2, fold: true }], ys = [{ v: 0 }, { v: H }, { v: H / 2 }];
+      if (m > 0) { xs.push({ v: m }, { v: W - m }, { v: W / 2 - m }, { v: W / 2 + m }); ys.push({ v: m }, { v: H - m }); }
+      var sf = p.safety;
+      if (sf && sf.enabled) { xs.push({ v: sf.left }, { v: W - sf.right }); ys.push({ v: sf.top }, { v: H - sf.bottom }); }
+      doc.rects.forEach(function (r) {
+        if (excl[r.id]) return;
+        xs.push({ v: r.x }, { v: r.x + r.w }, { v: r.x + r.w / 2 });
+        ys.push({ v: r.y }, { v: r.y + r.h }, { v: r.y + r.h / 2 });
+      });
+      return { xs: xs, ys: ys };
+    }
+    // spazi gia' presenti fra le altre foto (per proporre la stessa spaziatura)
+    function gaps(excl) {
+      var others = doc.rects.filter(function (r) { return !excl[r.id]; }), gx = [], gy = [];
+      others.forEach(function (a) {
+        others.forEach(function (b) {
+          if (a === b) return;
+          var oy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y), ox = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+          var dx = b.x - (a.x + a.w), dy = b.y - (a.y + a.h);
+          if (oy > 0 && dx > 0.05 && dx < W / 3) gx.push({ g: dx, a: a, b: b });
+          if (ox > 0 && dy > 0.05 && dy < H / 2) gy.push({ g: dy, a: a, b: b });
+        });
+      });
+      return { gx: gx, gy: gy };
+    }
+    // aggancio di un insieme di bordi (in cm) alle linee: restituisce lo spostamento migliore e la linea
+    function best(edges, lines, thr) {
+      var b = null;
+      edges.forEach(function (e) {
+        lines.forEach(function (l) { var d = l.v - e; if (Math.abs(d) <= thr && (!b || Math.abs(d) < Math.abs(b.d))) b = { d: d, v: l.v, eq: l.eq }; });
+      });
+      return b;
+    }
+
+    // ---------- trascinamenti ----------
+    function ptCm(e) {
+      var el = box.current.querySelector('.pro-spread').getBoundingClientRect();
+      return { x: (e.clientX - el.left) / scale, y: (e.clientY - el.top) / scale };
+    }
+    function startDrag(kind, e, extra) {
+      e.preventDefault(); e.stopPropagation();
+      var pt = ptCm(e);
+      dragRef.current = Object.assign({ kind: kind, x0: pt.x, y0: pt.y, start: U.clone(doc), moved: false }, extra || {});
+      root.addEventListener('pointermove', onMove);
+      root.addEventListener('pointerup', onUp);
+    }
+    function onMove(e) {
+      var d = dragRef.current; if (!d) return;
+      var pt = ptCm(e), dx = pt.x - d.x0, dy = pt.y - d.y0;
+      if (!d.moved && Math.abs(dx) * scale < 3 && Math.abs(dy) * scale < 3) return;
+      d.moved = true;
+      var thr = 7 / scale, snapOn = magnet && !e.altKey;
+      var next = U.clone(d.start);
+      var g = { v: [], h: [], eq: [], label: '' };
+      if (d.kind === 'move') {
+        var ids = {}; d.ids.forEach(function (id) { ids[id] = 1; });
+        var mv = next.rects.filter(function (r) { return ids[r.id]; });
+        var bb = bbox(mv);
+        var nx = bb.x + dx, ny = bb.y + dy;
+        if (snapOn) {
+          var T = targets(ids), G = gaps(ids);
+          var xl = T.xs.slice(), yl = T.ys.slice();
+          // stessa spaziatura: accanto a ogni altra foto, alla distanza gia' usata fra altre foto
+          next.rects.forEach(function (r) {
+            if (ids[r.id]) return;
+            var oy = Math.min(r.y + r.h, ny + bb.h) - Math.max(r.y, ny), ox = Math.min(r.x + r.w, nx + bb.w) - Math.max(r.x, nx);
+            G.gx.forEach(function (q) { if (oy > 0) { xl.push({ v: r.x + r.w + q.g, eq: { q: q, r: r, side: 'R' } }); xl.push({ v: r.x - q.g - bb.w, eq: { q: q, r: r, side: 'L', off: true } }); } });
+            G.gy.forEach(function (q) { if (ox > 0) { yl.push({ v: r.y + r.h + q.g, eq: { q: q, r: r, side: 'B' } }); yl.push({ v: r.y - q.g - bb.h, eq: { q: q, r: r, side: 'T', off: true } }); } });
+          });
+          var sx = best([nx, nx + bb.w / 2, nx + bb.w], xl.filter(function (l) { return !l.eq; }), thr);
+          var sxe = best([nx], xl.filter(function (l) { return l.eq; }), thr);
+          if (sxe && (!sx || Math.abs(sxe.d) < Math.abs(sx.d))) sx = sxe;
+          var sy = best([ny, ny + bb.h / 2, ny + bb.h], yl.filter(function (l) { return !l.eq; }), thr);
+          var sye = best([ny], yl.filter(function (l) { return l.eq; }), thr);
+          if (sye && (!sy || Math.abs(sye.d) < Math.abs(sy.d))) sy = sye;
+          if (sx) { nx += sx.d; if (sx.eq) eqMarks(g, sx.eq, 'x', nx, ny, bb); else g.v.push(sx.v); }
+          if (sy) { ny += sy.d; if (sy.eq) eqMarks(g, sy.eq, 'y', nx, ny, bb); else g.h.push(sy.v); }
+          // le altre linee che coincidono dopo l'aggancio
+          [nx, nx + bb.w / 2, nx + bb.w].forEach(function (v) { T.xs.forEach(function (l) { if (Math.abs(l.v - v) < 0.005 && g.v.indexOf(l.v) < 0) g.v.push(l.v); }); });
+          [ny, ny + bb.h / 2, ny + bb.h].forEach(function (v) { T.ys.forEach(function (l) { if (Math.abs(l.v - v) < 0.005 && g.h.indexOf(l.v) < 0) g.h.push(l.v); }); });
+        }
+        var ddx = nx - bb.x, ddy = ny - bb.y;
+        mv.forEach(function (r) { r.x = r3(r.x + ddx); r.y = r3(r.y + ddy); });
+        g.label = 'X ' + fmt(Math.round(nx * 10) / 10) + ' · Y ' + fmt(Math.round(ny * 10) / 10) + ' cm';
+      } else if (d.kind === 'resize') {
+        var r0 = d.start.rects.filter(function (r) { return r.id === d.id; })[0], r = next.rects.filter(function (x) { return x.id === d.id; })[0];
+        var hd = d.handle, L = r0.x, Tt = r0.y, R = r0.x + r0.w, B = r0.y + r0.h;
+        if (hd.indexOf('w') >= 0) L += dx; if (hd.indexOf('e') >= 0) R += dx;
+        if (hd.indexOf('n') >= 0) Tt += dy; if (hd.indexOf('s') >= 0) B += dy;
+        if (snapOn) {
+          var ex = {}; ex[d.id] = 1; var T2 = targets(ex);
+          if (hd.indexOf('w') >= 0) { var a = best([L], T2.xs, thr); if (a) { L += a.d; g.v.push(a.v); } }
+          if (hd.indexOf('e') >= 0) { var b2 = best([R], T2.xs, thr); if (b2) { R += b2.d; g.v.push(b2.v); } }
+          if (hd.indexOf('n') >= 0) { var c = best([Tt], T2.ys, thr); if (c) { Tt += c.d; g.h.push(c.v); } }
+          if (hd.indexOf('s') >= 0) { var d2 = best([B], T2.ys, thr); if (d2) { B += d2.d; g.h.push(d2.v); } }
+        }
+        var MIN = 1;
+        if (R - L < MIN) { if (hd.indexOf('w') >= 0) L = R - MIN; else R = L + MIN; }
+        if (B - Tt < MIN) { if (hd.indexOf('n') >= 0) Tt = B - MIN; else B = Tt + MIN; }
+        // angolo con Maiusc: stesse proporzioni
+        if (hd.length === 2 && e.shiftKey) {
+          var ar0 = r0.w / r0.h, nw = R - L, nh = B - Tt;
+          if (nw / nh > ar0) nw = nh * ar0; else nh = nw / ar0;
+          if (hd.indexOf('w') >= 0) L = R - nw; else R = L + nw;
+          if (hd.indexOf('n') >= 0) Tt = B - nh; else B = Tt + nh;
+        }
+        r.x = r3(L); r.y = r3(Tt); r.w = r3(R - L); r.h = r3(B - Tt);
+        g.label = fmt(Math.round(r.w * 10) / 10) + ' × ' + fmt(Math.round(r.h * 10) / 10) + ' cm';
+        g.at = { x: r.x + r.w / 2, y: r.y };
+      } else if (d.kind === 'pan') {
+        // strumento "mano": sposta la foto dentro la cornice
+        var it = next.items.filter(function (x) { return x.id === d.id; })[0], ph = session.byId[it.pid], rr = next.rects.filter(function (x) { return x.id === d.id; })[0];
+        var c0 = Object.assign({ z: 1, cx: 0.5, cy: 0.5, r: 0 }, d.startCrop);
+        var tt = Exporter.cropTransform(ph.w, ph.h, rr.w, rr.h, c0);
+        var fx = it.fh ? -1 : 1, fy = it.fv ? -1 : 1;
+        var cx = (tt.cX - fx * dx / tt.s) / ph.w, cy = (tt.cY - fy * dy / tt.s) / ph.h;
+        it.crop = Object.assign({}, c0, { cx: Math.max(0, Math.min(1, cx)), cy: Math.max(0, Math.min(1, cy)) });
+        var t2 = Exporter.cropTransform(ph.w, ph.h, rr.w, rr.h, it.crop);   // il centro reale (limitato ai bordi della foto)
+        it.crop.cx = t2.cX / ph.w; it.crop.cy = t2.cY / ph.h;
+      } else if (d.kind === 'marquee') {
+        var mx = Math.min(d.x0, pt.x), my = Math.min(d.y0, pt.y), mw = Math.abs(dx), mh = Math.abs(dy);
+        setMarquee({ x: mx, y: my, w: mw, h: mh });
+        var hit = d.start.rects.filter(function (r) { return r.x < mx + mw && r.x + r.w > mx && r.y < my + mh && r.y + r.h > my; }).map(function (r) { return r.id; });
+        setSel(d.add ? d.add.concat(hit.filter(function (id) { return d.add.indexOf(id) < 0; })) : hit);
+        return;
+      }
+      setGuides(g);
+      setDoc(next);
+    }
+    function eqMarks(g, eq, axis, nx, ny, bb) {
+      var q = eq.q;
+      if (axis === 'x') {
+        g.eq.push({ x: q.a.x + q.a.w, y: Math.max(q.a.y, q.b.y) + Math.min(q.a.h, q.b.h) / 2, w: q.g, h: 0 });
+        var gx0 = eq.side === 'R' ? eq.r.x + eq.r.w : nx + bb.w;
+        g.eq.push({ x: gx0, y: ny + bb.h / 2, w: q.g, h: 0 });
+      } else {
+        g.eq.push({ x: Math.max(q.a.x, q.b.x) + Math.min(q.a.w, q.b.w) / 2, y: q.a.y + q.a.h, w: 0, h: q.g });
+        var gy0 = eq.side === 'B' ? eq.r.y + eq.r.h : ny + bb.h;
+        g.eq.push({ x: nx + bb.w / 2, y: gy0, w: 0, h: q.g });
+      }
+    }
+    function onUp() {
+      root.removeEventListener('pointermove', onMove);
+      root.removeEventListener('pointerup', onUp);
+      var d = dragRef.current; dragRef.current = null;
+      setGuides(null); setMarquee(null);
+      if (!d) return;
+      if (d.moved && d.kind !== 'marquee') setHist(function (h) { return { undo: h.undo.concat([d.start]).slice(-80), redo: [] }; });
+      if (!d.moved && d.kind === 'marquee' && !d.add) setSel([]);
+    }
+    function bbox(rs) {
+      var x = Infinity, y = Infinity, X = -Infinity, Y = -Infinity;
+      rs.forEach(function (r) { x = Math.min(x, r.x); y = Math.min(y, r.y); X = Math.max(X, r.x + r.w); Y = Math.max(Y, r.y + r.h); });
+      return { x: x, y: y, w: X - x, h: Y - y };
+    }
+
+    function photoDown(id, e) {
+      if (e.button !== 0) return;
+      setOpenMenu(null);
+      if (tool === 'hand') {
+        var it = itemOf(id);
+        setSel([id]);
+        startDrag('pan', e, { id: id, startCrop: it.crop || {} });
+        return;
+      }
+      var ns = sel;
+      if (e.shiftKey || e.metaKey) { ns = sel.indexOf(id) >= 0 ? sel.filter(function (x) { return x !== id; }) : sel.concat([id]); setSel(ns); if (sel.indexOf(id) >= 0) return; }
+      else if (sel.indexOf(id) < 0) { ns = [id]; setSel(ns); }
+      startDrag('move', e, { ids: ns });
+    }
+    function bgDown(e) {
+      if (e.button !== 0) return;
+      setOpenMenu(null);
+      startDrag('marquee', e, { add: e.shiftKey ? sel.slice() : null });
+    }
+    function wheel(e) {
+      if (e.ctrlKey || e.metaKey) {   // pizzico sul trackpad / Cmd+rotella: zoom
+        e.preventDefault();
+        setZoom(function (z) { return Math.max(0.25, Math.min(6, z * (e.deltaY < 0 ? 1.1 : 1 / 1.1))); });
+        return;
+      }
+      if (tool === 'hand' && sel.length === 1) {
+        // con la mano la rotella ingrandisce la foto dentro la cornice
+        var id = sel[0], it = itemOf(id); if (!it) return;
+        e.preventDefault();
+        change(function (dd) {
+          var x = dd.items.filter(function (q) { return q.id === id; })[0];
+          x.crop = Object.assign({ z: 1, cx: 0.5, cy: 0.5, r: 0 }, x.crop);
+          x.crop.z = Math.max(1, Math.min(5, x.crop.z * (e.deltaY < 0 ? 1.05 : 1 / 1.05)));
+        }, true);
+      }
+    }
+
+    // ---------- comandi ----------
+    function setRect(k, v) {
+      if (sel.length !== 1 || !(v >= 0)) return;
+      change(function (dd) { var r = dd.rects.filter(function (x) { return x.id === sel[0]; })[0]; if (k === 'w' || k === 'h') v = Math.max(1, v); r[k] = r3(v); });
+    }
+    function applyRatio(ar) {
+      if (!sel.length) return;
+      change(function (dd) {
+        sel.forEach(function (id) {
+          var r = dd.rects.filter(function (x) { return x.id === id; })[0], it = dd.items.filter(function (x) { return x.id === id; })[0];
+          var a = ar === -1 ? (arOf(it.pid) || 1.5) : ar;
+          if (!a) return;
+          if (it.crop) { delete it.crop.a; }
+          var cx = r.x + r.w / 2, cy = r.y + r.h / 2, area = r.w * r.h;
+          var nw = Math.sqrt(area * a), nh = nw / a;   // stessa superficie, nuove proporzioni
+          r.w = r3(nw); r.h = r3(nh); r.x = r3(cx - nw / 2); r.y = r3(cy - nh / 2);
+        });
+      });
+      setOpenMenu(null);
+    }
+    function align(how) {
+      if (!sel.length) return;
+      change(function (dd) {
+        var rs = dd.rects.filter(function (r) { return sel.indexOf(r.id) >= 0; });
+        // una sola foto: si allinea nella sua pagina; piu' foto: fra di loro
+        var bb = sel.length > 1 ? bbox(rs) : (function () { var r = rs[0], half = W / 2; return { x: r.x + r.w / 2 >= half ? half : 0, y: 0, w: half, h: H }; })();
+        rs.forEach(function (r) {
+          if (how === 'l') r.x = bb.x; if (how === 'r') r.x = r3(bb.x + bb.w - r.w); if (how === 'c') r.x = r3(bb.x + (bb.w - r.w) / 2);
+          if (how === 't') r.y = bb.y; if (how === 'b') r.y = r3(bb.y + bb.h - r.h); if (how === 'm') r.y = r3(bb.y + (bb.h - r.h) / 2);
+        });
+        if (how === 'dh' || how === 'dv') {
+          var hz = how === 'dh', o = rs.slice().sort(function (a, b) { return hz ? a.x - b.x : a.y - b.y; });
+          if (o.length < 3) return;
+          var tot = o.reduce(function (s0, r) { return s0 + (hz ? r.w : r.h); }, 0), B = bbox(o);
+          var gap = ((hz ? B.w : B.h) - tot) / (o.length - 1), pos = hz ? B.x : B.y;
+          o.forEach(function (r) { if (hz) { r.x = r3(pos); pos += r.w + gap; } else { r.y = r3(pos); pos += r.h + gap; } });
+        }
+        if (how === 'same') {
+          var r0 = rs[0]; rs.forEach(function (r) { var cx = r.x + r.w / 2, cy = r.y + r.h / 2; r.w = r0.w; r.h = r0.h; r.x = r3(cx - r.w / 2); r.y = r3(cy - r.h / 2); });
+        }
+      });
+      setOpenMenu(null);
+    }
+    function layer(dir) {
+      if (!sel.length) return;
+      change(function (dd) {
+        var inSel = function (r) { return sel.indexOf(r.id) >= 0; };
+        var a = dd.rects.filter(inSel), b = dd.rects.filter(function (r) { return !inSel(r); });
+        if (dir === 'top') dd.rects = b.concat(a);
+        else if (dir === 'bottom') dd.rects = a.concat(b);
+        else {
+          var list = dd.rects.slice();
+          var idxs = list.map(function (r, i) { return inSel(r) ? i : -1; }).filter(function (i) { return i >= 0; });
+          if (dir === 'up') idxs.reverse();
+          idxs.forEach(function (i) { var j = dir === 'up' ? i + 1 : i - 1; if (j < 0 || j >= list.length || inSel(list[j])) return; var t = list[i]; list[i] = list[j]; list[j] = t; });
+          dd.rects = list;
+        }
+      });
+    }
+    function removeSel() {
+      if (!sel.length) return;
+      change(function (dd) {
+        dd.items = dd.items.filter(function (it) { return sel.indexOf(it.id) < 0; });
+        dd.rects = dd.rects.filter(function (r) { return sel.indexOf(r.id) < 0; });
+      });
+      setSel([]);
+    }
+    function nudge(dx, dy) {
+      if (!sel.length) return;
+      change(function (dd) { dd.rects.forEach(function (r) { if (sel.indexOf(r.id) >= 0) { r.x = r3(r.x + dx); r.y = r3(r.y + dy); } }); });
+    }
+    function resetCrop() {
+      if (!sel.length) return;
+      change(function (dd) { dd.items.forEach(function (it) { if (sel.indexOf(it.id) >= 0 && it.crop) { it.crop.z = 1; it.crop.cx = 0.5; it.crop.cy = 0.5; } }); });
+    }
+
+    // tasti
+    useEffect(function () {
+      function onKey(e) {
+        var tag = (e.target && e.target.tagName) || '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA') { if (e.key === 'Escape') e.target.blur(); e.stopPropagation(); return; }
+        var mod = e.metaKey || e.ctrlKey, k = e.key, step = e.shiftKey ? 1 : 0.1;
+        var used = true;
+        if (k === 'Escape') { if (openMenu) setOpenMenu(null); else if (sel.length) setSel([]); else cancel(); }
+        else if (k === 'Enter') confirm();
+        else if (mod && (k === 'z' || k === 'Z')) { if (e.shiftKey) redo(); else undo(); }
+        else if (mod && (k === 'a' || k === 'A')) setSel(doc.rects.map(function (r) { return r.id; }));
+        else if (k === 'Backspace' || k === 'Delete') removeSel();
+        else if (k === 'ArrowLeft') nudge(-step, 0);
+        else if (k === 'ArrowRight') nudge(step, 0);
+        else if (k === 'ArrowUp') nudge(0, -step);
+        else if (k === 'ArrowDown') nudge(0, step);
+        else if (!mod && (k === 'v' || k === 'V')) setTool('select');
+        else if (!mod && (k === 'h' || k === 'H')) setTool('hand');
+        else if (!mod && (k === 'r' || k === 'R')) setRulers(!rulers);
+        else if (!mod && (k === 'm' || k === 'M')) setMagnet(!magnet);
+        else if (mod && k === ']') layer(e.shiftKey ? 'top' : 'up');
+        else if (mod && k === '[') layer(e.shiftKey ? 'bottom' : 'down');
+        else if (mod && (k === '=' || k === '+')) setZoom(Math.min(6, zoom * 1.25));
+        else if (mod && k === '-') setZoom(Math.max(0.25, zoom / 1.25));
+        else if (mod && k === '0') setZoom(1);
+        else used = false;
+        if (used) e.preventDefault();
+        e.stopPropagation();
+      }
+      root.addEventListener('keydown', onKey, true);
+      return function () { root.removeEventListener('keydown', onKey, true); };
+    });
+
+    // ---------- disegno ----------
+    var SW = W * scale, SH = H * scale;
+    var cw = Math.max(view.w, SW + PAD * 2), ch = Math.max(view.h - 0, SH + PAD * 2);
+    var ox = (cw - SW) / 2, oy = (ch - SH) / 2;
+    var one = sel.length === 1 ? rectOf(sel[0]) : null;
+    var st0 = spread.s || {};
+    function styleOfIt(it) { return spread[STYLE_FIELD[regionOf(spread, it)]] || spread.s || {}; }
+
+    function ruler(axis) {
+      var len = axis === 'x' ? W : H, px = scale, step = px >= 30 ? 1 : px >= 12 ? 2 : px >= 6 ? 5 : 10;
+      var from = -Math.ceil((axis === 'x' ? ox : oy) / px), to = Math.ceil(((axis === 'x' ? cw - ox : ch - oy)) / px);
+      var ticks = [];
+      for (var v = from; v <= to; v++) {
+        var major = v % step === 0, pos = v * px;
+        ticks.push(axis === 'x'
+          ? html`<i key=${v} class=${major ? 'M' : ''} style=${{ left: pos + 'px' }}>${major ? html`<b>${v}</b>` : null}</i>`
+          : html`<i key=${v} class=${major ? 'M' : ''} style=${{ top: pos + 'px' }}>${major ? html`<b>${v}</b>` : null}</i>`);
+      }
+      return html`<div class=${'pro-ruler ' + axis} style=${axis === 'x' ? { left: ox + 'px', width: (cw - ox) + 'px' } : { top: oy + 'px', height: (ch - oy) + 'px' }}>${ticks}</div>`;
+    }
+
+    var tb = function (on, title, onClick, label, extra) {
+      return html`<button class=${cls('pb', on && 'on')} title=${title} onClick=${onClick} disabled=${extra === 'dis'}>${label}</button>`;
+    };
+
+    return html`<div class="probox">
+      <div class="pro-top">
+        <strong>Modalità professionale</strong>
+        <span class="muted small">Tavola ${props.index + 1} · ${U.sizeLabel(p)} · ${doc.rects.length} foto</span>
+        <span class="grow"></span>
+        ${one ? html`<div class="pro-pos" onPointerDown=${function (e) { e.stopPropagation(); }}>
+          ${[['x', 'X'], ['y', 'Y'], ['w', 'L'], ['h', 'A']].map(function (f) {
+            return html`<label key=${f[0]}>${f[1]}<input type="text" inputmode="decimal" aria-label=${'Posizione ' + f[1]} value=${fmt(Math.round(one[f[0]] * 100) / 100)}
+              onChange=${function (e) { setRect(f[0], num(e.target.value)); }} /><em>cm</em></label>`;
+          })}
+        </div>` : html`<span class="muted small">${sel.length > 1 ? sel.length + ' foto selezionate' : 'Clic su una foto per selezionarla · trascina sullo sfondo per selezionarne più di una'}</span>`}
+      </div>
+      <div class="pro-canvas" ref=${box} onWheel=${wheel}>
+        <div class="pro-area" style=${{ width: cw + 'px', height: ch + 'px' }} onPointerDown=${bgDown}>
+          ${rulers ? ruler('x') : null}${rulers ? ruler('y') : null}
+          <div class="pro-spread" style=${{ left: ox + 'px', top: oy + 'px', width: SW + 'px', height: SH + 'px' }}>
+            ${doc.rects.map(function (r) {
+              var it = itemOf(r.id); if (!it) return null;
+              var ph = session.byId[it.pid], s = styleOfIt(it), b = s.border > 0 ? Math.max(1, s.border * scale) : 0;
+              var w = r.w * scale, h = r.h * scale;
+              return html`<div key=${r.id} class=${cls('pro-ph', sel.indexOf(r.id) >= 0 && 'sel', tool === 'hand' && 'hand')} data-id=${r.id}
+                style=${{ left: r.x * scale + 'px', top: r.y * scale + 'px', width: w + 'px', height: h + 'px' }}
+                onPointerDown=${function (e) { photoDown(r.id, e); }}
+                onDblClick=${function (e) { e.stopPropagation(); setSel([r.id]); setTool(tool === 'hand' ? 'select' : 'hand'); }}>
+                ${photoImg(session, ph, it, w, h, true)}
+                ${b ? html`<div class="border" style=${{ borderWidth: b + 'px', borderColor: s.borderColor }}></div>` : null}
+              </div>`;
+            })}
+            <div class="fold" style=${{ left: SW / 2 + 'px' }}></div>
+            ${p.safety && p.safety.enabled ? html`<div class="guide" style=${{ left: p.safety.left * scale + 'px', top: p.safety.top * scale + 'px', width: (W - p.safety.left - p.safety.right) * scale + 'px', height: (H - p.safety.top - p.safety.bottom) * scale + 'px' }}></div>` : null}
+            ${(spread.texts || []).map(function (t) { return html`<${TextBox} key=${t.id} t=${t} scale=${scale} />`; })}
+            ${sel.map(function (id) {
+              var r = rectOf(id); if (!r) return null;
+              var st = { left: r.x * scale + 'px', top: r.y * scale + 'px', width: r.w * scale + 'px', height: r.h * scale + 'px' };
+              return html`<div key=${'s' + id} class="pro-selbox" style=${st}>
+                ${sel.length === 1 && tool === 'select' ? ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map(function (hd) {
+                  return html`<i key=${hd} class=${'ph-h ' + hd} onPointerDown=${function (e) { startDrag('resize', e, { id: id, handle: hd }); }}></i>`;
+                }) : null}
+              </div>`;
+            })}
+            ${guides ? guides.v.map(function (x, i) { return html`<div key=${'gv' + i} class="pro-guide v" style=${{ left: x * scale + 'px' }}></div>`; }) : null}
+            ${guides ? guides.h.map(function (y, i) { return html`<div key=${'gh' + i} class="pro-guide h" style=${{ top: y * scale + 'px' }}></div>`; }) : null}
+            ${guides ? guides.eq.map(function (q, i) { return html`<div key=${'ge' + i} class=${'pro-eq ' + (q.h ? 'v' : 'h')} style=${{ left: q.x * scale + 'px', top: q.y * scale + 'px', width: q.w * scale + 'px', height: q.h * scale + 'px' }}></div>`; }) : null}
+            ${guides && guides.label ? html`<div class="pro-label" style=${guides.at ? { left: guides.at.x * scale + 'px', top: guides.at.y * scale - 28 + 'px' } : { left: '50%', top: '-34px' }}>${guides.label}</div>` : null}
+            ${marquee ? html`<div class="pro-marquee" style=${{ left: marquee.x * scale + 'px', top: marquee.y * scale + 'px', width: marquee.w * scale + 'px', height: marquee.h * scale + 'px' }}></div>` : null}
+          </div>
+        </div>
+      </div>
+      <div class="pro-bar" onPointerDown=${function (e) { e.stopPropagation(); }}>
+        <div class="pgroup">
+          ${tb(tool === 'select', 'Seleziona e sposta le cornici (V)', function () { setTool('select'); }, html`<span class="ic">➚</span>Seleziona`)}
+          ${tb(tool === 'hand', 'Sposta la foto dentro la cornice; rotella = ingrandisci (H) · anche doppio clic sulla foto', function () { setTool('hand'); }, html`<span class="ic">✋</span>Mano`)}
+        </div>
+        <div class="pgroup">
+          ${tb(magnet, 'Calamita: aggancia a bordi, centri, piega, margini e stessa spaziatura (M) · tieni premuto Alt per disattivarla mentre trascini', function () { setMagnet(!magnet); }, html`<span class="ic">⧉</span>Calamita`)}
+          ${tb(rulers, 'Righelli in cm (R)', function () { setRulers(!rulers); }, html`<span class="ic">📏</span>Righelli`)}
+        </div>
+        <div class="pgroup rel">
+          ${tb(openMenu === 'ratio', 'Proporzioni della cornice', function () { setOpenMenu(openMenu === 'ratio' ? null : 'ratio'); }, 'Proporzioni ▾', sel.length ? '' : 'dis')}
+          ${openMenu === 'ratio' ? html`<div class="pmenu">${PRO_RATIOS.map(function (r) { return r[1] === 0 ? null : html`<button key=${r[0]} onClick=${function () { applyRatio(r[1]); }}>${r[0] === 'Foto' ? 'Come la foto (intera)' : r[0]}</button>`; })}</div>` : null}
+          ${tb(openMenu === 'align', 'Allinea e distribuisci', function () { setOpenMenu(openMenu === 'align' ? null : 'align'); }, 'Allinea ▾', sel.length ? '' : 'dis')}
+          ${openMenu === 'align' ? html`<div class="pmenu">
+            <span class="muted small">${sel.length > 1 ? 'Fra le foto selezionate' : 'Nella sua pagina'}</span>
+            <button onClick=${function () { align('l'); }}>⇤ A sinistra</button><button onClick=${function () { align('c'); }}>⇹ Al centro (orizz.)</button><button onClick=${function () { align('r'); }}>⇥ A destra</button>
+            <button onClick=${function () { align('t'); }}>⤒ In alto</button><button onClick=${function () { align('m'); }}>⇳ Al centro (vert.)</button><button onClick=${function () { align('b'); }}>⤓ In basso</button>
+            ${sel.length > 2 ? html`<button onClick=${function () { align('dh'); }}>↔ Distribuisci in orizzontale</button><button onClick=${function () { align('dv'); }}>↕ Distribuisci in verticale</button>` : null}
+            ${sel.length > 1 ? html`<button onClick=${function () { align('same'); }}>▣ Stessa misura della prima</button>` : null}
+          </div>` : null}
+          ${tb(false, 'Porta avanti (⌘]) · Maiusc: in primo piano', function (e) { layer(e.shiftKey ? 'top' : 'up'); }, '▲ Avanti', sel.length ? '' : 'dis')}
+          ${tb(false, 'Porta indietro (⌘[) · Maiusc: in fondo', function (e) { layer(e.shiftKey ? 'bottom' : 'down'); }, '▼ Indietro', sel.length ? '' : 'dis')}
+          ${tb(false, 'Rimetti la foto centrata e senza zoom nella cornice', resetCrop, 'Centra foto', sel.length ? '' : 'dis')}
+          ${tb(false, 'Togli la foto dalla tavola (Canc)', removeSel, '✕ Togli', sel.length ? '' : 'dis')}
+        </div>
+        <div class="pgroup">
+          ${tb(false, 'Annulla (⌘Z)', undo, '↶', hist.undo.length ? '' : 'dis')}
+          ${tb(false, 'Ripeti (⇧⌘Z)', redo, '↷', hist.redo.length ? '' : 'dis')}
+        </div>
+        <div class="pgroup">
+          ${tb(false, 'Riduci (⌘−)', function () { setZoom(Math.max(0.25, zoom / 1.25)); }, '−')}
+          <button class="pb zoomv" title="Adatta allo schermo (⌘0)" onClick=${function () { setZoom(1); }}>${Math.round(zoom * 100)}%</button>
+          ${tb(false, 'Ingrandisci (⌘+)', function () { setZoom(Math.min(6, zoom * 1.25)); }, '+')}
+        </div>
+        <span class="grow"></span>
+        <button class="btn" onClick=${cancel} title="Esci senza salvare (Esc)">✕ Annulla</button>
+        <button class="btn primary" onClick=${confirm} title="Salva la tavola così (Invio)">✓ Conferma</button>
+      </div>
+    </div>`;
+  }
+
   function StripItem(props) { Component.call(this, props); }
   StripItem.prototype = Object.create(Component.prototype);
   StripItem.prototype.constructor = StripItem;
@@ -1494,9 +1990,10 @@
 
     // ---------- stile (cursori) ----------
     function styleStart() { if (!sliding.current) { session.pushUndo(); sliding.current = true; setLive(true); } }
-    function styleLive(k, v) { spread[styleKey][k] = v; session.notifySoon(); }
+    var LAYOUT_KEYS = { gap: 1, margin: 1, fmargin: 1, mode: 1, align: 1 };   // cambiano la disposizione (i bordi no)
+    function styleLive(k, v) { if (LAYOUT_KEYS[k]) clearFree(spread); spread[styleKey][k] = v; session.notifySoon(); }
     function styleEnd() { sliding.current = false; setLive(false); session.changed(); }
-    function setStyle(k, v) { session.commit(function () { spread[styleKey][k] = v; }); }
+    function setStyle(k, v) { session.commit(function () { if (LAYOUT_KEYS[k]) clearFree(spread); spread[styleKey][k] = v; }); }
     function applyAll() {
       session.commit(function (pp) {
         var src = U.clone(style);
@@ -1509,6 +2006,7 @@
     // ---------- comandi ----------
     function combo(delta) {
       session.commit(function () {
+        clearFree(spread);
         // le tavole impaginate con versioni precedenti passano al nuovo elenco di combinazioni (stesso aspetto di partenza)
         upgradeEng(spread, size, arOf);
         var reg = Layout.layoutSpread(spread, size, arOf).regions.filter(function (r) { return r.key === regionKey; })[0] || region;
@@ -1529,6 +2027,13 @@
     function swapPages() {
       if (!spread.items.length && !(spread.texts || []).length) { flash('La tavola è vuota'); return; }
       if (spread.items.length) session.commit(function () {
+        if (spread.free) {
+          // tavola professionale: ogni foto passa sull'altra pagina nella stessa posizione
+          var half0 = size.w / 2;
+          spread.free.rects.forEach(function (r) { r.x = Math.round((r.x + r.w / 2 < half0 ? r.x + half0 : r.x - half0) * 1000) / 1000; });
+          if (spread.split) spread.items.forEach(function (it) { it.side = it.side === 'R' ? 'L' : 'R'; });
+          return;
+        }
         if (spread.split) {
           [['sL', 'sR'], ['treeL', 'treeR'], ['comboL', 'comboR']].forEach(function (f) { var x = spread[f[0]]; spread[f[0]] = spread[f[1]]; spread[f[1]] = x; });
           spread.items.forEach(function (it) { it.side = it.side === 'R' ? 'L' : 'R'; });
@@ -1559,8 +2064,15 @@
       if (spread.split) setActiveSide(activeSide === 'L' ? 'R' : 'L');
       flash('Pagine invertite');
     }
+    function openPro() {
+      if (!spread.items.length) { flash('Metti prima qualche foto nella tavola'); return; }
+      if (cropId) endCrop();
+      if (adjIds) endAdj();
+      setSelIds([]); setProOpen(true);
+    }
     function toggleSplit() {
       session.commit(function () {
+        clearFree(spread);
         if (!spread.split) {
           var half = Math.ceil(spread.items.length / 2);
           spread.items.forEach(function (it, i) { it.side = i < half ? 'L' : 'R'; });
@@ -1574,6 +2086,7 @@
     }
     function shuffle() {
       session.commit(function () {
+        clearFree(spread);
         var idxs = [];
         spread.items.forEach(function (it, i) { if (regionOf(spread, it) === regionKey) idxs.push(i); });
         var vals = idxs.map(function (i) { return spread.items[i]; });
@@ -1618,7 +2131,8 @@
         var k = ks[0], all = itemsOf(spread, k);
         if (all.length === list.length) {
           var tr = spread[TREE_FIELD[k]];
-          whole = { style: U.clone(spread[STYLE_FIELD[k]] || spread.s), tree: tr && O.sameIds(tr, all) ? U.clone(tr) : null, combo: spread[COMBO_FIELD[k]] || 0, eng: spread.eng || 0 };
+          whole = { style: U.clone(spread[STYLE_FIELD[k]] || spread.s), tree: tr && O.sameIds(tr, all) ? U.clone(tr) : null, combo: spread[COMBO_FIELD[k]] || 0, eng: spread.eng || 0,
+            free: spread.free && all.length === spread.items.length ? U.clone(spread.free.rects) : null };
         }
       }
       clip.current = { items: list.map(function (it) { return { id: it.id, pid: it.pid, crop: it.crop ? U.clone(it.crop) : null, bw: !!it.bw, adj: it.adj ? U.clone(it.adj) : null, fh: !!it.fh, fv: !!it.fv }; }), whole: whole };
@@ -1649,6 +2163,15 @@
       var ids = fresh.map(function (x) { return x.id; });
       var empty = !itemsOf(spread, key).length;
       session.commit(function () {
+        if (empty && c.whole && c.whole.free && !spread.split && !spread.items.length) {
+          // tavola professionale copiata per intero: stesse posizioni libere
+          fresh.forEach(function (x) { spread.items.push(x); });
+          spread[STYLE_FIELD[key]] = U.clone(c.whole.style);
+          spread.free = { rects: c.whole.free.map(function (r) { return Object.assign({}, r, { id: map[r.id] }); }) };
+          if (c.whole.eng) spread.eng = c.whole.eng;
+          return;
+        }
+        clearFree(spread);
         if (empty && c.whole) {
           // tavola vuota: stessa impaginazione (schema, ritagli, spacco, margini, bordi)
           fresh.forEach(function (x) { spread.items.push(x); });
@@ -2026,6 +2549,7 @@
         if (k === 'w' || k === 'W') { e.preventDefault(); toggleMode(); }
         else if (k === 'd' || k === 'D') { e.preventDefault(); toggleSplit(); }
         else if (k === 'i' || k === 'I') { e.preventDefault(); swapPages(); }
+        else if (!mod && (k === 'p' || k === 'P')) { e.preventDefault(); openPro(); }
         else if (!mod && (k === 'n' || k === 'N')) { e.preventDefault(); addSpread(); }
         else if (k === 'g' || k === 'G') { e.preventDefault(); toggleGuides(); }
         else if (k === '+' || k === '=') { e.preventDefault(); margin(0.5); }
@@ -2287,6 +2811,7 @@
     function openChapter() { var c = filt.chapter; return c && c !== 'all' ? p.chapters.filter(function (x) { return x.id === c; })[0] || null : null; }
     // Esito dell'importazione: resta visibile finche' non lo chiudi, con i dettagli da copiare
     var rp = useState(null), report = rp[0], setReport = rp[1];
+    var pr = useState(false), proOpen = pr[0], setProOpen = pr[1];   // modalita' professionale sulla tavola aperta
     function importDone(r, where, chap) {
       var lines = [], warn = false;
       if (r.failed && r.failed.length) {
@@ -2511,6 +3036,7 @@
             <button class=${cls('tool', spread.split && 'on')} onClick=${toggleSplit} title="Dividi le pagine (D)"><span>Dividi</span><strong>${spread.split ? 'Sì' : 'No'}</strong></button>
           </div>
           <button class=${cls('tool', addText && 'on')} onClick=${function () { setAddText(!addText); setSelIds([]); setTextSel(null); }} title="Aggiungi un testo: poi clic sulla tavola dove metterlo (T)"><span>Testo</span><strong>T  Aggiungi</strong></button>
+          <button class=${cls('tool wide pro-tool', spread.free && 'on')} onClick=${function () { openPro(); }} title="Modalità professionale: foto libere sulla tavola, con calamita, righelli e misure (P)"><span>Modalità</span><strong>${spread.free ? '✦ Professionale' : 'Professionale'}</strong></button>
           <div class="tool-row">
             <button class="tool" onClick=${addSpread} title="Aggiungi un foglio subito dopo questo (N)"><span>Foglio</span><strong>+ Nuovo</strong></button>
             <button class="tool" onClick=${swapPages} title="Inverti le due pagine: la sinistra va a destra e viceversa (I)"><span>Pagine</span><strong>⇄ Inverti</strong></button>
@@ -2648,7 +3174,7 @@
 
         <div class="rtools">
           <button class="tool sq" aria-label="Combinazione precedente" title="Combinazione precedente (↑)" onClick=${function () { combo(-1); }}>↑</button>
-          <div class="counter">${region.custom ? html`<strong>✎</strong><span>manuale</span>` : html`<strong>${region.index + 1}</strong><span>di ${region.count}</span>`}</div>
+          <div class="counter">${region.free ? html`<strong title="Tavola in modalità professionale: resta così finché non la modifichi in automatico">✦</strong><span>pro</span>` : region.custom ? html`<strong>✎</strong><span>manuale</span>` : html`<strong>${region.index + 1}</strong><span>di ${region.count}</span>`}</div>
           <button class="tool sq" aria-label="Combinazione successiva" title="Combinazione successiva (↓)" onClick=${function () { combo(1); }}>↓</button>
           <button class="tool sq accent" aria-label="Tutte le combinazioni" title="Tutte le combinazioni" onClick=${function () { if (spread.eng !== 4 && spread.items.length) session.commit(function () { upgradeEng(spread, size, arOf); }); setDialog('combos'); }}>⊞</button>
           <button class="tool sq danger" aria-label="Elimina tavola" title="Elimina tavola" onClick=${deleteSpread}>✕</button>
@@ -2690,6 +3216,7 @@
           </div>
         </div>`;
       })() : null}
+      ${proOpen ? html`<${ProEditor} session=${session} spread=${spread} index=${ci} onClose=${function (saved) { setProOpen(false); if (saved) flash('Tavola salvata in modalità professionale: resta così finché non la modifichi in automatico'); }} />` : null}
       ${eraseFor && session.byId[eraseFor] ? html`<${EraseEditor} session=${session} ph=${session.byId[eraseFor]} onClose=${function () { setEraseFor(null); }} />` : null}
       ${askDir ? html`<div class="modal-bg" onClick=${function () { askDir.resolve(null); setAskDir(null); }}>
         <div class="modal askdir" onClick=${function (e) { e.stopPropagation(); }}>

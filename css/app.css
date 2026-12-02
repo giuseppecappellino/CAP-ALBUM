@@ -533,3 +533,5 @@ body.libwin #lib { height: 100vh; }
 .pmenu button { background: none; border: 0; color: var(--text); text-align: left; padding: 7px 10px; border-radius: 5px; font: inherit; font-size: 13px; cursor: pointer; }
 .pmenu button:hover { background: #333338; }
 .pmenu .muted { padding: 4px 10px; }
+.appver { text-align: center; padding: 14px 0 18px; opacity: .7; }
+.notice.openmsg { display: flex; align-items: center; gap: 12px; justify-content: space-between; }

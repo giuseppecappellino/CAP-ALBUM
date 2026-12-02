@@ -338,6 +338,27 @@
       })).then(function (x) { return x.filter(Boolean); });
     }).catch(function () { return []; });
   }
+  // Versione del programma in uso (dal ?v= degli script): si vede in fondo all'elenco progetti
+  function appVersion() { var s = document.querySelector('script[src*="js/app.js"]'); return ((/v=([\d.]+)/.exec(s ? s.src : '') || [])[1]) || '?'; }
+  // Promessa con tempo massimo: un disco o una cartella che non risponde non deve bloccare l'apertura
+  function withTimeout(pr, ms, val) {
+    return new Promise(function (res, rej) {
+      var t = setTimeout(function () { res(val); }, ms);
+      Promise.resolve(pr).then(function (v) { clearTimeout(t); res(v); }, function (e) { clearTimeout(t); rej(e); });
+    });
+  }
+  // Cerca in una cartella il .album con lo stesso codice di progetto (rinominato da un altro computer)
+  function findProjectById(dir, id) {
+    return Store.findAlbumFiles(dir).then(function (names) {
+      var i = 0;
+      function next() {
+        if (i >= names.length) return null;
+        var n = names[i++];
+        return readProject(dir, n).then(function (p) { return p.id === id ? n : next(); }, next);
+      }
+      return next();
+    });
+  }
   function readProject(dir, fileName) {
     return Store.readText(dir, fileName).then(function (txt) {
       var proj;
@@ -349,8 +370,10 @@
   function openSession(dir, fileName, entryId) {
     return readProject(dir, fileName).then(function (proj) {
       var sess = new Session(dir, fileName, proj, entryId || proj.id);
-      return activeRoots().then(function (roots) { sess.roots = roots; return sess.loadSources(); })
-        .then(function () { return sess.updateEntry(); }).then(function () { return sess; });
+      // archivi e cartelle foto: al massimo qualche secondo, poi il progetto si apre comunque
+      // (le cartelle non raggiunte compaiono nella barra arancione "da ricollegare")
+      return withTimeout(activeRoots(), 6000, []).then(function (roots) { sess.roots = roots; return withTimeout(sess.loadSources(), 15000, null); })
+        .then(function () { return withTimeout(sess.updateEntry(), 5000, null).catch(function () { }); }).then(function () { return sess; });
     });
   }
   // Cerca i progetti dentro un archivio e li mette in elenco.
@@ -448,17 +471,48 @@
     }
     useEffect(refresh, []);
 
+    var od = useState(null), openDetail = od[0], setOpenDetail = od[1];   // dettagli tecnici dell'ultimo errore di apertura
+    var op = useState(null), opening = op[0], setOpening = op[1];
+    function fail(text, err) {
+      setOpening(null); setMsg(text);
+      setOpenDetail(err ? (err.name || '') + ': ' + (err.message || err) + (err.stack ? '\n' + String(err.stack).split('\n').slice(0, 5).join('\n') : '') : null);
+      if (err) console.error(err);
+    }
     function openEntry(e) {
-      setMsg('');
+      if (opening) return;
+      setMsg(''); setOpenDetail(null); setOpening(e.id);
       Store.permission(e.handle, true).then(function (ok) {
-        if (!ok) { setMsg('Permesso negato per la cartella «' + e.folderName + '».'); return; }
-        return e.handle.getFileHandle(e.fileName).then(function () {
-          return openSession(e.handle, e.fileName, e.id).then(props.onOpen);
-        }, function () {
+        if (!ok) { fail('Permesso negato per la cartella «' + e.folderName + '». Riprova e alla domanda di Chrome scegli «Consenti».'); return; }
+        // la cartella c'e'? (se il disco non e' collegato o la cartella e' stata spostata, qui fallisce)
+        return withTimeout(Store.findAlbumFiles(e.handle), 10000, 'timeout').then(function (names) {
+          if (names === 'timeout') throw Object.assign(new Error('La cartella «' + e.folderName + '» non risponde (disco lento, di rete o in standby).'), { name: 'TimeoutError' });
+          if (names.indexOf(e.fileName) >= 0) return e.fileName;
+          // il file non c'e' piu' con quel nome: rinominato da un altro computer? si cerca per codice del progetto
+          return findProjectById(e.handle, e.id).then(function (n) {
+            if (n) return n;
+            var err = new Error('Nella cartella «' + e.folderName + '» non c’è più «' + e.fileName + '»: il progetto è stato rinominato, spostato o cancellato. Usa «Apri progetto da cartella…» e scegli la cartella dove si trova ora.');
+            err.name = 'ProjectMoved'; throw err;
+          });
+        }, function (err) {
           setStatus(function (o) { var n = Object.assign({}, o); n[e.id] = 'missing'; return n; });
-          setMsg('Progetto non disponibile: controlla che il disco sia collegato.');
+          var e2 = new Error('Non trovo la cartella «' + e.folderName + '»: il disco non è collegato oppure la cartella è stata spostata o rinominata. Collega il disco, oppure usa «Apri progetto da cartella…».');
+          e2.name = 'FolderMissing'; e2.cause = err; throw e2;
+        }).then(function (name) {
+          if (!name) return;
+          return openSession(e.handle, name, e.id).then(function (sess) {
+            setOpening(null);
+            if (name !== e.fileName) Store.Projects.put(Object.assign({}, e, { fileName: name })).catch(function () { });
+            props.onOpen(sess);
+          });
         });
-      }).catch(function (err) { setMsg(err.message); });
+      }).catch(function (err) {
+        fail(err && (err.name === 'ProjectMoved' || err.name === 'FolderMissing' || err.name === 'TimeoutError') ? err.message
+          : 'Il progetto «' + e.name + '» non si apre: ' + (err && err.name && err.name !== 'Error' ? Store.explain(err) : (err && err.message || err)), err);
+      });
+    }
+    function copyOpenDetail() {
+      var txt = ['CAP Album ' + appVersion(), navigator.userAgent, '', msg, '', openDetail || ''].join('\n');
+      if (navigator.clipboard) navigator.clipboard.writeText(txt).then(function () { }, function () { root.prompt('Copia questo testo', txt); }); else root.prompt('Copia questo testo', txt);
     }
 
     function openFolder() {
@@ -601,7 +655,8 @@
           ${!roots.length ? html`<span class="muted small">nessuno — collega il disco dei lavori per ritrovare i progetti su ogni Mac</span>` : null}
           <button class="btn small" onClick=${linkRoot}>+ Collega archivio…</button>
         </div>
-        ${msg ? html`<div class="notice">${msg}</div>` : null}
+        ${opening ? html`<div class="notice">Apertura del progetto…</div>` : null}
+        ${msg ? html`<div class="notice openmsg"><span>${msg}</span>${openDetail ? html`<button class="btn small" onClick=${copyOpenDetail} title="Copia i dettagli tecnici per mandarli a chi ti aiuta">Copia dettagli</button>` : null}</div>` : null}
         <div class="table">
           <div class="trow thead"><div>Nome</div><div>Formato</div><div>Fogli</div><div>Foto</div><div>Cartella</div><div>Modificato</div><div></div></div>
           ${shown.map(function (e) {
@@ -623,6 +678,7 @@
         </div>
         <p class="muted small">Ogni progetto è un file .album nella cartella del servizio. Questo elenco ricorda solo dove si trovano: clic su una riga per riaprirlo.</p>
       </div>
+      <div class="appver muted small" title="Versione del programma in uso">CAP Album ${appVersion()}</div>
       ${resizing ? html`<${ResizeDialog} proj=${resizing.proj} allowCopy=${true} onApply=${applyResize} onCancel=${function () { setResizing(null); }} />` : null}
       ${chooser ? html`<div class="modal-bg" onClick=${function () { setChooser(null); }}>
         <div class="modal" onClick=${function (e) { e.stopPropagation(); }}>

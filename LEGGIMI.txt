@@ -1,4 +1,4 @@
-CAP ALBUM (Impaginatore) — versione 0.10.0 (02/12/2026)
+CAP ALBUM (Impaginatore) — versione 0.10.1 (02/12/2026)
 ================================================
 
 COME SI APRE
@@ -320,6 +320,16 @@ DISCHI ESTERNI E ALTRI MAC
   L'esportazione ha sempre bisogno degli originali.
 - Se il progetto non si salva, accanto al nome compare "ERRORE di salvataggio — perche'?"
   con la spiegazione. Non chiudere la finestra finche' non si risolve.
+
+SE UN PROGETTO NON SI APRE
+- In fondo all'elenco progetti c'e' la versione del programma (es. "CAP Album 0.10.1").
+- Se il progetto e' stato RINOMINATO da un altro computer, il programma lo ritrova da solo
+  nella stessa cartella e aggiorna l'elenco.
+- Se il file non c'e' piu' (spostato o cancellato) lo dice e suggerisce "Apri progetto da
+  cartella..."; se la cartella non si raggiunge dice di collegare il disco.
+- Una cartella foto o un archivio che non risponde (disco in standby, di rete) non blocca
+  piu' l'apertura: dopo pochi secondi il progetto si apre con la barra "da ricollegare".
+- Per gli errori imprevisti c'e' "Copia dettagli" (versione, browser e dettagli tecnici).
 
 SE L'IMPORTAZIONE DELLE FOTO NON VA (es. su un altro Mac)
 - Usa GOOGLE CHROME aggiornato (o Microsoft Edge). Safari, Firefox, Brave, iPad e

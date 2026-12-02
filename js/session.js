@@ -221,10 +221,14 @@
     }
     return Promise.resolve(next());
   };
+  // tempo massimo per una cartella che non risponde (disco in standby, di rete): poi si va avanti
+  function capTime(pr, ms) {
+    return new Promise(function (res) { var t = setTimeout(res, ms); Promise.resolve(pr).then(function () { clearTimeout(t); res(); }, function () { clearTimeout(t); res(); }); });
+  }
   S.loadSources = function () {
     var self = this, dirty = false;
     return Promise.all(this.project.sources.map(function (src) {
-      return Store.KV.get(srcKey(self, src.id)).catch(function () { return null; }).then(function (h) {
+      return capTime(Store.KV.get(srcKey(self, src.id)).catch(function () { return null; }).then(function (h) {
         var viaHandle = h ? Store.permission(h, false).then(function (ok) { return ok ? h : null; }, function () { return null; }) : Promise.resolve(null);
         return viaHandle.then(function (okHandle) {
           if (okHandle) {
@@ -240,8 +244,11 @@
             else self.srcState[src.id] = 'missing';
           });
         });
-      }).catch(function () { self.srcState[src.id] = 'missing'; });
-    })).then(function () { return self.verifySources(); }).then(function () { if (dirty) self.changed(); else self.notify(); });
+      }).catch(function () { self.srcState[src.id] = 'missing'; }), 8000).then(function () {
+        // non ha risposto in tempo: si segnala, e si puo' ricollegare dalla barra
+        if (!self.srcState[src.id]) self.srcState[src.id] = self.srcHandles[src.id] ? 'locked' : 'missing';
+      });
+    })).then(function () { return capTime(self.verifySources(), 8000); }).then(function () { if (dirty) self.changed(); else self.notify(); });
   };
   S.problemSources = function () {
     var self = this;

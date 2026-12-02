@@ -27,3 +27,21 @@ for i in range(2):
 up = Image.new('RGB', (3000, 4500), (60, 150, 90)); d = ImageDraw.Draw(up); d.rectangle([0, 0, 900, 900], fill=(230, 30, 30))
 ex = Image.Exif(); ex[0x0112] = 6
 up.rotate(90, expand=True).save(os.path.join(B, 'ROT.jpg'), quality=88, exif=ex.tobytes())
+
+# Un file per ogni formato importabile (e2e23). HEIC/AVIF richiedono: pip install pillow-heif
+F = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'formats'); os.makedirs(F, exist_ok=True)
+def fbase(W=3000, H=2000, col=(40, 120, 200)):
+    im = Image.new('RGB', (W, H), col); d = ImageDraw.Draw(im)
+    d.rectangle([0, 0, W // 5, W // 5], fill=(230, 30, 30)); d.ellipse([W * .4, H * .3, W * .8, H * .8], outline='white', width=20); return im
+fbase(col=(200, 150, 40)).save(F + '/F_png.png')
+fbase(col=(40, 170, 90)).save(F + '/F_webp.webp', quality=85)
+fbase(col=(150, 60, 170)).save(F + '/F_tiff_lzw.tif', compression='tiff_lzw')
+fbase(col=(60, 140, 160)).save(F + '/F_tiff_zip.tiff', compression='tiff_adobe_deflate')
+try:
+    import pillow_heif; pillow_heif.register_heif_opener()
+    fbase(2000, 3000, (170, 90, 60)).save(F + '/F_heic.heic', quality=80)
+    fbase(col=(90, 90, 200)).save(F + '/F_finto.jpg', format='HEIF', quality=80)   # HEIC con estensione .jpg
+    fbase(col=(120, 160, 60)).save(F + '/F_avif.avif', quality=60)
+except Exception as e:
+    print('HEIC/AVIF non creati (manca pillow-heif):', e)
+open(F + '/F_raw.CR3', 'wb').write(b'x' * 100); open(F + '/F_photoshop.psd', 'wb').write(b'8BPS' + b'\0' * 100)

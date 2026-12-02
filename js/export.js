@@ -94,17 +94,25 @@
   // una foto da 45 MP in una cella da 10 cm a 300 dpi diventa ~1200 px invece di 8000.
   // Molta meno memoria e molto piu' veloce sui Mac con poca RAM. Mai ingrandita.
   function decodeFor(file, need) {
-    if (!need || !(need.w > 0)) return createImageBitmap(file);
-    return file.slice(0, 524288).arrayBuffer().then(function (buf) {
-      var d = jpegSize(new Uint8Array(buf));
-      if (!d || !d.w || !d.h) return createImageBitmap(file);
+    var D = root.ImageDecode;
+    if (!need || !(need.w > 0)) return D.decode(file);
+    return D.dims(file).then(function (d) {
+      if (!d || !d.w || !d.h) {
+        // non JPEG: si decodifica tutto e poi si riduce
+        return D.decode(file).then(function (bmp) {
+          var s0 = cropTransform(bmp.width, bmp.height, need.w, need.h, need.crop).s;
+          if (s0 > 0.8) return bmp;
+          return createImageBitmap(bmp, { resizeWidth: Math.ceil(bmp.width * s0 * 1.04) + 2, resizeHeight: Math.ceil(bmp.height * s0 * 1.04) + 2, resizeQuality: 'high' })
+            .then(function (small) { bmp.close(); return small; });
+        });
+      }
       var W0 = d.w, H0 = d.h;
       // la foto puo' essere ruotata dai dati EXIF: le proporzioni del progetto dicono il verso giusto
       if (need.ar && Math.abs(H0 / W0 - need.ar) < Math.abs(W0 / H0 - need.ar)) { W0 = d.h; H0 = d.w; }
       var s = cropTransform(W0, H0, need.w, need.h, need.crop).s;
-      if (s > 0.8) return createImageBitmap(file);
+      if (s > 0.8) return D.decode(file);
       var rw = Math.min(W0, Math.ceil(W0 * s * 1.04) + 2), rh = Math.min(H0, Math.ceil(H0 * s * 1.04) + 2);
-      return createImageBitmap(file, { resizeWidth: rw, resizeHeight: rh, resizeQuality: 'high' });
+      return D.decode(file, { resizeWidth: rw, resizeHeight: rh, resizeQuality: 'high' });
     });
   }
 

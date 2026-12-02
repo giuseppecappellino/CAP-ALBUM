@@ -59,7 +59,7 @@
   function pickFiles(opts) {
     if (root.__TEST_PICK_FILES) return root.__TEST_PICK_FILES(opts || {});
     var w = (opts && opts.win) || root;
-    var o = { multiple: true, types: [{ description: 'Foto JPEG', accept: { 'image/jpeg': ['.jpg', '.jpeg'] } }] };
+    var o = { multiple: true, types: root.ImageDecode.PICK_TYPES };
     if (opts && opts.startIn) o.startIn = opts.startIn;
     return w.showOpenFilePicker(o);
   }
@@ -100,7 +100,8 @@
   }
 
   // Elenca i JPEG in una cartella e nelle sottocartelle.
-  var OTHER_IMG = /\.(heic|heif|png|tiff?|webp|avif|cr2|cr3|nef|arw|raf|orf|rw2|dng|psd)$/i;
+  // immagini importabili (JPEG, PNG, TIFF, HEIC, WebP...) e formati riconosciuti ma non gestiti (RAW, PSD)
+  var OTHER_IMG = /\.(cr2|cr3|nef|nrw|arw|srf|sr2|raf|orf|rw2|pef|srw|dng|3fr|iiq|x3f|psd|psb)$/i;
   function scanJpegs(dir, prefix, out) {
     out = out || [];
     if (!out.other) out.other = {};
@@ -111,8 +112,8 @@
         var h = r.value;
         if (h.name.charAt(0) === '.') return step();
         if (h.kind === 'file') {
-          if (/\.jpe?g$/i.test(h.name)) out.push({ path: prefix + h.name, handle: h });
-          else { var m = OTHER_IMG.exec(h.name); if (m) { var ext = m[1].toUpperCase().replace('TIF', 'TIFF').replace('TIFFF', 'TIFF').replace('HEIF', 'HEIC'); out.other[ext] = (out.other[ext] || 0) + 1; } }
+          if (root.ImageDecode.EXT.test(h.name)) out.push({ path: prefix + h.name, handle: h });
+          else { var m = OTHER_IMG.exec(h.name); if (m) { var ext = m[1].toUpperCase(); out.other[ext] = (out.other[ext] || 0) + 1; } }
           return step();
         }
         // una sottocartella illeggibile (permessi, disco di rete) non blocca tutta l'importazione
@@ -221,7 +222,7 @@
     var cached = ph.ar ? cache.getFileHandle(name).then(function (fh) { return fh.getFile(); }) : Promise.reject();
     return cached.catch(function () {
       var src = typeof file === 'function' ? file() : (file ? Promise.resolve(file) : fileAt(service, ph.path));
-      return src.then(function (f) { return createImageBitmap(f); }).then(function (bmp) {
+      return src.then(function (f) { return root.ImageDecode.decode(f); }).then(function (bmp) {
         ph.w = bmp.width; ph.h = bmp.height; ph.ar = bmp.width / bmp.height;
         return resizeToJpeg(bmp, THUMB_EDGE, 0.8).then(function (blob) {
           bmp.close();
@@ -238,7 +239,7 @@
     var name = prefix + photoKey(ph) + '.jpg';
     return cacheDir(service).then(function (cache) {
       return cache.getFileHandle(name).then(function (fh) { return fh.getFile(); }).catch(function () {
-        return (getFile ? getFile() : fileAt(service, ph.path)).then(function (f) { return createImageBitmap(f); }).then(function (bmp) {
+        return (getFile ? getFile() : fileAt(service, ph.path)).then(function (f) { return root.ImageDecode.decode(f); }).then(function (bmp) {
           return resizeToJpeg(bmp, edge, quality).then(function (blob) {
             bmp.close();
             return saveCache(cache, name, blob);
@@ -253,11 +254,12 @@
     var n = e && e.name, m = (e && e.message) || String(e || '');
     if (n === 'NotAllowedError') return 'Chrome non ha il permesso su questa cartella. Riprova e alla domanda di Chrome scegli «Modifica file» / «Consenti».';
     if (n === 'SecurityError') return 'Chrome non permette di usare questa cartella (cartelle di sistema, Libreria, iCloud Drive o Foto di Apple). Sposta le foto in una cartella normale o su un disco esterno.';
-    if (n === 'NotReadableError') return 'Il file non si può leggere: disco scollegato, file ancora in iCloud (non scaricato) o file danneggiato.';
+    if (n === 'NotReadableError') return 'Il Mac non lascia leggere il file a Chrome. Se è su un disco esterno: Impostazioni di Sistema › Privacy e sicurezza › File e cartelle › Google Chrome › attiva «Volumi rimovibili» (oppure «Accesso completo al disco»), poi chiudi Chrome con Cmd+Q e riaprilo. Altrimenti: disco scollegato o file ancora in iCloud.';
+    if (n === 'FormatError') return m;
     if (n === 'NotFoundError') return 'File o cartella non trovati: forse sono stati spostati o rinominati.';
-    if (n === 'NoModificationAllowedError' || n === 'InvalidModificationError') return 'Il disco è in sola lettura (es. disco formattato per Windows/NTFS o scheda bloccata).';
+    if (n === 'NoModificationAllowedError' || n === 'InvalidModificationError') return 'Non si può scrivere sul disco: disco in sola lettura (NTFS, scheda bloccata) oppure il Mac non dà a Chrome il permesso (Impostazioni di Sistema › Privacy e sicurezza › File e cartelle › Google Chrome › «Volumi rimovibili»).';
     if (n === 'QuotaExceededError') return 'Spazio su disco esaurito.';
-    if (n === 'EncodingError' || /decode|source image|could not be decoded/i.test(m)) return 'Il file non è un JPEG leggibile (danneggiato o in un formato diverso, es. HEIC rinominato .jpg).';
+    if (n === 'EncodingError' || /decode|source image|could not be decoded/i.test(m)) return 'L’immagine non si decodifica: file danneggiato o copiato male.';
     if (n === 'InvalidStateError') return 'Il file è cambiato mentre veniva letto. Riprova.';
     if (n === 'TypeError' && /showDirectoryPicker|showOpenFilePicker|not a function/i.test(m)) return 'Questo browser non permette di scegliere cartelle: usa Google Chrome aggiornato.';
     return m || 'errore sconosciuto';

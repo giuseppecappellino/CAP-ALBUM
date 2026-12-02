@@ -129,7 +129,7 @@
   // file: Blob dell'originale. Ritorna un Blob JPG con gli oggetti rimossi.
   function process(file, strokes, onStatus) {
     return getSession(onStatus).then(function (sess) {
-      return createImageBitmap(file).then(function (bmp) {
+      return root.ImageDecode.decode(file).then(function (bmp) {
         var W = bmp.width, H = bmp.height, full = new OffscreenCanvas(W, H);
         full.getContext('2d').drawImage(bmp, 0, 0); bmp.close();
         var gs = groups(strokes, W, H), chain = Promise.resolve();

@@ -1177,7 +1177,7 @@
           onClick=${function (e) { api.current.tileClick(e, ph, i); }} onDblClick=${function () { api.current.tileDbl(ph); }} title=${ph.path}
           style=${ph.chapter && colors[ph.chapter] ? { boxShadow: 'inset 0 2px 0 ' + colors[ph.chapter] } : null}>
           ${session.thumbs[ph.id] ? html`<img src=${(props.hi && session.thumbsHi[ph.id]) || session.thumbs[ph.id]} draggable=${false} loading="lazy" />` : html`<span class="ph-wait"></span>`}
-          <span class="nm">${ph.name.replace(/\.jpe?g$/i, '')}</span>
+          <span class="nm">${ImageDecode.stripExt(ph.name)}</span>
           ${u ? html`<span class="badge">${u > 1 ? u : '✓'}</span>` : null}
         </div>`;
       })}
@@ -2280,7 +2280,7 @@
     function lookAdd() {
       var ph = session.byId[look]; if (!ph) return;
       api.current.tileDbl(ph);
-      flash('«' + ph.name.replace(/\.jpe?g$/i, '') + '» aggiunta alla tavola ' + (ci + 1));
+      flash('«' + ImageDecode.stripExt(ph.name) + '» aggiunta alla tavola ' + (ci + 1));
     }
 
     // capitolo aperto nella libreria: le foto importate ci finiscono dentro
@@ -2300,7 +2300,7 @@
       }
       if (r.other && Object.keys(r.other).length) {
         warn = warn || !r.found;
-        lines.push('Il programma importa solo JPEG. Nella cartella ci sono anche: ' + Object.keys(r.other).map(function (k) { return r.other[k] + ' ' + k; }).join(', ') + '. Esportale in JPEG (es. da Lightroom) e importa quelle.');
+        lines.push('Non importati perché RAW o Photoshop: ' + Object.keys(r.other).map(function (k) { return r.other[k] + ' ' + k; }).join(', ') + '. Esportali in JPEG o TIFF (es. da Lightroom) e importa quelli.');
       }
       if (r.skippedDirs && r.skippedDirs.length) { warn = true; lines.push('Sottocartelle non leggibili, saltate: ' + r.skippedDirs.slice(0, 4).join(', ') + (r.skippedDirs.length > 4 ? '…' : '')); }
       if (r.cacheReadOnly) lines.push('Nota: la cartella del servizio non è scrivibile, le miniature non vengono salvate (alla prossima apertura si ricreano). Controlla che il disco non sia in sola lettura.');
@@ -2316,7 +2316,7 @@
       if (lines.length) { if (chap && r.ids && r.ids.length) setReport(function (o) { return o && Object.assign({}, o, { title: o.title + ' nel capitolo «' + chap.name + '»' }); }); return; }   // c'e' gia' il riquadro con l'esito
       flash(r.added ? r.added + (r.added === 1 ? ' foto importata' : ' foto importate') + where
         : failedN ? 'Nessuna foto importata: vedi il messaggio in alto'
-        : (r.found ? 'Nessuna foto nuova: erano già nel progetto' : 'Nessun JPEG trovato in questa cartella'));
+        : (r.found ? 'Nessuna foto nuova: erano già nel progetto' : 'Nessuna immagine trovata in questa cartella'));
     }
     function importFail(e) {
       if (!e || e.name === 'AbortError') return;
@@ -2351,10 +2351,10 @@
       Store.pickDirectory({ startIn: a.fh }).then(function (d) { setAskDir(null); a.resolve(d); }, function () { });
     }
     function fixSource(src) {
-      if (session.srcState[src.id] === 'locked') { session.unlockSource(src).then(function () { session.loadThumbs(); }); return; }
+      if (session.srcState[src.id] === 'locked') { session.unlockSource(src).then(function () { session.retryReads(); session.loadThumbs(); }); return; }
       Store.pickDirectory({ startIn: session.service }).then(function (d) {
         if (d.name !== src.name && !root.confirm('La cartella scelta si chiama «' + d.name + '» invece di «' + src.name + '». Usarla comunque?')) return;
-        return session.relinkSource(src, d).then(function () { session.previews = {}; session.loadThumbs(); flash('Cartella ricollegata'); });
+        return session.relinkSource(src, d).then(function () { return session.verifySources(); }).then(function () { session.previews = {}; session.retryReads(); session.loadThumbs(); flash(session.srcState[src.id] === 'wrong' ? 'In questa cartella non ci sono le foto del progetto' : 'Cartella ricollegata'); });
       }).catch(function () { });
     }
 
@@ -2374,8 +2374,17 @@
 
     var cropItem = cropId ? spread.items.filter(function (x) { return x.id === cropId; })[0] : null;
     var cropC = cropItem ? cropState(cropItem) : null;
+    useEffect(function () {
+      if (session.saveState === 'error' && session.saveError && !session.saveErrorShown) {
+        session.saveErrorShown = true; var e = session.saveError;
+        setReport({ warn: true, title: 'Il progetto non si salva su «' + session.service.name + '»', lines: [Store.explain(e), 'Finché non si risolve, le modifiche restano solo in questa finestra: non chiuderla.'], detail: (e.name || '') + ': ' + (e.message || e) });
+      }
+      if (session.saveState === 'saved') session.saveErrorShown = false;
+    });
     var saveLabel = { saved: 'salvato', dirty: 'modifiche…', saving: 'salvataggio…', error: 'ERRORE di salvataggio' }[session.saveState];
     var problems = session.problemSources();
+    var readFailN = Object.keys(session.readFails || {}).length, readFailWhy = '';
+    if (readFailN) { var cnt = {}; Object.keys(session.readFails).forEach(function (k) { var w = session.readFails[k].why; cnt[w] = (cnt[w] || 0) + 1; }); readFailWhy = Object.keys(cnt).sort(function (a, b) { return cnt[b] - cnt[a]; })[0]; }
     var shown = preview ? preview.spread : spread;
 
     // ---------- pannello libreria (nella finestra principale o in una finestra separata) ----------
@@ -2452,7 +2461,7 @@
       </div>`;
     };
 
-    var rows = '52px ' + (report ? 'auto ' : '') + (problems.length ? 'auto ' : '') + 'minmax(0, 1fr) 54px';
+    var rows = '52px ' + (report ? 'auto ' : '') + (problems.length ? 'auto ' : '') + (readFailN ? 'auto ' : '') + 'minmax(0, 1fr) 54px';
     var gridStyle = detached ? { gridTemplateRows: rows } : dock === 'right'
       ? { gridTemplateRows: rows, gridTemplateColumns: 'minmax(0, 1fr) ' + panelW + 'px' }
       : { gridTemplateRows: rows + ' ' + panelH + 'px' };
@@ -2465,7 +2474,7 @@
             if (!name || !name.trim() || name.trim() === p.name) return;
             session.rename(name.trim()).then(function () { flash('Progetto rinominato'); }, function (e) { flash(e.message); });
           }}>${p.name}</strong>
-          <span class="muted small"><button class="linkbtn fmtbtn" title="Cambia formato (ridimensiona il progetto)" onClick=${function () { setDialog('resize'); }}>${U.sizeLabel(p)} · ${p.measure === 'single' ? 'pagina singola' : 'tavola doppia'}</button> · ${p.spreads.length} fogli · ${usedN} di ${p.photos.length} foto usate · <span class=${session.saveState === 'error' ? 'warn' : ''}>${saveLabel}</span></span>
+          <span class="muted small"><button class="linkbtn fmtbtn" title="Cambia formato (ridimensiona il progetto)" onClick=${function () { setDialog('resize'); }}>${U.sizeLabel(p)} · ${p.measure === 'single' ? 'pagina singola' : 'tavola doppia'}</button> · ${p.spreads.length} fogli · ${usedN} di ${p.photos.length} foto usate · ${session.saveState === 'error' ? html`<button class="linkbtn warn" title="Perché non salva?" onClick=${function () { var e = session.saveError; setReport({ warn: true, title: 'Il progetto non si salva su «' + session.service.name + '»', lines: [Store.explain(e), 'Finché non si risolve, le modifiche restano solo in questa finestra: non chiuderla.'], detail: e ? (e.name || '') + ': ' + (e.message || e) : '' }); }}>${saveLabel} — perché?</button>` : html`<span>${saveLabel}</span>`}</span>
         </div>
         <span class="grow"></span>
         <button class="icon-btn" aria-label="Annulla" title="Annulla (⌘Z)" onClick=${function () { session.undo(); }}>↶</button>
@@ -2481,9 +2490,14 @@
           <button class="icon-btn" aria-label="Chiudi" onClick=${function () { setReport(null); }}>×</button></div>
       </div>` : null}
       ${problems.length ? html`<div class="srcbar">${problems.map(function (s) {
-        var locked = session.srcState[s.id] === 'locked';
-        return html`<span key=${s.id}>Cartella foto «${s.name}» ${locked ? 'da riattivare' : 'non trovata'}</span><button class="btn small" onClick=${function () { fixSource(s); }}>${locked ? 'Riattiva' : 'Ricollega…'}</button>`;
+        var st = session.srcState[s.id], locked = st === 'locked';
+        return html`<span key=${s.id}>Cartella foto «${s.name}» ${locked ? 'da riattivare' : st === 'wrong' ? 'collegata, ma le foto del progetto non ci sono (cartella sbagliata?)' : 'non trovata'}</span><button class="btn small" onClick=${function () { fixSource(s); }}>${locked ? 'Riattiva' : 'Ricollega…'}</button>`;
       })}</div>` : null}
+      ${readFailN ? html`<div class="srcbar">
+        <span>${readFailN} ${readFailN === 1 ? 'foto non si legge' : 'foto non si leggono'} dal disco: si vede solo la miniatura (sgranata) e non si potranno esportare. ${readFailWhy}</span>
+        <button class="btn small" onClick=${function () { session.retryReads(); }}>Riprova</button>
+        <button class="btn small" onClick=${function () { var f = session.readFails || {}; setReport({ warn: true, title: readFailN + ' foto non leggibili', lines: [readFailWhy], detail: Object.keys(f).map(function (k) { return f[k].name + ' — ' + f[k].err + ' — ' + f[k].why; }).join('\n') }); }}>Dettagli</button>
+      </div>` : null}
 
       <div class="workarea">
         <div class="tools">

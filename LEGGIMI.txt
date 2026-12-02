@@ -1,4 +1,4 @@
-CAP ALBUM (Impaginatore) — versione 0.8.2 (01/12/2026)
+CAP ALBUM (Impaginatore) — versione 0.9.0 (02/12/2026)
 ================================================
 
 COME SI APRE
@@ -262,18 +262,42 @@ DOVE FINISCONO I FILE (nella cartella del servizio)
   Nome - provino.pdf         il provino per il cliente
   Le foto restano dove sono: il progetto le collega, non le copia.
 
+FORMATI DELLE FOTO
+- Si importano: JPEG, PNG, TIFF (anche 16 bit, LZW/ZIP), HEIC/HEIF (iPhone), WebP, AVIF,
+  GIF, BMP. Il formato si riconosce dal contenuto: un HEIC rinominato .jpg va lo stesso.
+- Non si importano (vengono contati e segnalati): RAW (CR2, CR3, NEF, ARW, RAF, DNG...) e
+  PSD. Esportali in JPEG o TIFF da Lightroom/Photoshop.
+- HEIC e TIFF usano un lettore aggiuntivo che si scarica la prima volta (serve internet),
+  poi funziona anche offline. Sono piu' lenti da leggere dei JPEG.
+- Nota: le foto HEIC dell'iPhone sono in Display P3; qui vengono lette come sRGB, quindi
+  i colori possono risultare leggermente meno saturi. Per la stampa meglio JPEG sRGB.
+
+DISCHI ESTERNI E ALTRI MAC
+- Il formato del disco non conta: APFS, Mac OS esteso, exFAT e FAT vanno tutti bene.
+  NTFS (Windows) sul Mac e' in sola lettura: le foto si leggono, il progetto no.
+- La prima volta su ogni Mac, macOS deve dare a Chrome il permesso sui dischi esterni:
+  Impostazioni di Sistema > Privacy e sicurezza > File e cartelle > Google Chrome >
+  attiva "Volumi rimovibili" (e "Volumi di rete" per un NAS). Se Chrome non e' in elenco:
+  "Accesso completo al disco" > aggiungi Google Chrome. Poi Cmd+Q su Chrome e riaprilo.
+  Senza questo permesso il programma vede i file ma non riesce ad aprirli ne' a salvare:
+  ora lo dice con questo stesso percorso.
+- Su un altro Mac le tavole sono subito nitide: il programma prepara in sottofondo le
+  anteprime delle foto in tavola nella cartella del servizio (.impaginatore).
+- Se una cartella foto collegata non contiene le foto del progetto (cartella sbagliata)
+  compare la barra arancione con "Ricollega...".
+- Se le foto originali non si possono leggere compare una barra "N foto non si leggono
+  dal disco" con il motivo, "Riprova" e "Dettagli" (prima restavano sgranate senza avviso).
+  L'esportazione ha sempre bisogno degli originali.
+- Se il progetto non si salva, accanto al nome compare "ERRORE di salvataggio — perche'?"
+  con la spiegazione. Non chiudere la finestra finche' non si risolve.
+
 SE L'IMPORTAZIONE DELLE FOTO NON VA (es. su un altro Mac)
 - Usa GOOGLE CHROME aggiornato (o Microsoft Edge). Safari, Firefox, Brave, iPad e
   telefoni non possono lavorare con le cartelle: il programma lo dice gia' all'apertura.
 - Alla domanda di Chrome sulla cartella rispondi "Modifica file" / "Consenti".
+- Controlla il permesso "Volumi rimovibili" (vedi sopra).
 - Chrome NON permette di scegliere: la cartella Inizio intera, Libreria, la libreria di
-  Foto di Apple, iCloud Drive. Metti le foto in una cartella normale (Immagini, Documenti,
-  Scrivania o un disco esterno).
-- Formati: si importano solo JPEG. HEIC (iPhone), PNG, TIFF e RAW vengono contati e
-  segnalati: esportali in JPEG (es. da Lightroom) e importa quelli.
-- Dischi formattati per Windows (NTFS) sul Mac sono in SOLA LETTURA: le foto si possono
-  importare, ma la cartella del servizio (dove si salva il progetto) deve stare su un
-  disco scrivibile.
+  Foto di Apple, iCloud Drive. Metti le foto in una cartella normale o su un disco esterno.
 - Dopo ogni importazione un riquadro in alto dice quante foto sono entrate, quali no e
   perche'. Se c'e' un problema premi "Copia dettagli" e incolla il testo in un messaggio
   a chi ti aiuta: contiene versione del programma, browser e i file con errore.

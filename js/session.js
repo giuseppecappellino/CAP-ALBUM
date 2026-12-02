@@ -145,7 +145,7 @@
       return Store.writeFile(self.service, self.fileName, json).then(function () {
         if (self.saveState === 'saving') self.saveState = 'saved';
         return self.updateEntry();
-      }).catch(function (e) { console.error(e); self.saveState = 'error'; })
+      }).catch(function (e) { console.error(e); self.saveState = 'error'; self.saveError = e; })
         .then(function () { self.notify(); });
     };
     this.saving = (this.saving || Promise.resolve()).then(run, run);
@@ -241,7 +241,7 @@
           });
         });
       }).catch(function () { self.srcState[src.id] = 'missing'; });
-    })).then(function () { if (dirty) self.changed(); else self.notify(); });
+    })).then(function () { return self.verifySources(); }).then(function () { if (dirty) self.changed(); else self.notify(); });
   };
   S.problemSources = function () {
     var self = this;
@@ -318,7 +318,7 @@
     var self = this, photos = this.project.photos.filter(function (ph) { return !self.thumbs[ph.id]; });
     if (!photos.length) return Promise.resolve();
     return Store.cacheDir(this.service).then(function (cache) {
-      var batch = 0;
+      var batch = 0, fails = [];
       self.progress = { label: 'Caricamento miniature', done: 0, total: photos.length }; self.notify();
       return Store.pool(photos, 6, function (ph) {
         return Store.thumbFor(self.service, cache, ph, function () { return self.fileOf(ph); }).then(function (blob) {
@@ -327,7 +327,11 @@
       }, function (done, total) {
         self.progress = { label: 'Caricamento miniature', done: done, total: total };
         if (++batch % 25 === 0 || done === total) self.notify();
-      }).then(function () { self.progress = null; self.thumbsVersion = (self.thumbsVersion || 0) + 1; self.notify(); });
+      }, fails).then(function () {
+        fails.forEach(function (f) { self.noteReadFail(f.item, f.error); });
+        self.progress = null; self.thumbsVersion = (self.thumbsVersion || 0) + 1; self.notify();
+        self.warmPreviews();
+      });
     });
   };
 
@@ -338,7 +342,7 @@
     this.pending[pid] = true;
     Store.previewFor(this.service, ph, function () { return self.fileOf(ph); }).then(function (blob) {
       self.previews[pid] = URL.createObjectURL(blob); self.notifySoon();
-    }).catch(function (e) { console.warn('Anteprima non creata', ph.path, e && e.message); })
+    }).catch(function (e) { console.warn('Anteprima non creata', ph.path, e && e.message); self.noteReadFail(ph, e); })
       .then(function () { setTimeout(function () { delete self.pending[pid]; }, 5000); });
   };
 
@@ -358,10 +362,63 @@
         Store.thumbHiFor(self.service, ph, function () { return self.fileOf(ph); }).then(function (blob) {
           self.thumbsHi[pid] = URL.createObjectURL(blob);
           self.thumbsVersion = (self.thumbsVersion || 0) + 1; self.notifySoon();
-        }).catch(function (e) { self.hiFail[pid] = 1; console.warn('Miniatura grande non creata', ph.path, e && e.message); })
+        }).catch(function (e) { self.hiFail[pid] = 1; console.warn('Miniatura grande non creata', ph.path, e && e.message); self.noteReadFail(ph, e); })
           .then(function () { self.hiBusy--; self._hiPump(); });
       })(pid, ph);
     }
+  };
+
+  // In sottofondo prepara le anteprime nitide (1800 px) delle foto gia' in tavola e le salva nella cache
+  // del servizio: aprendo il progetto da un altro computer le tavole sono subito nitide, anche prima che
+  // la cartella delle foto sia ricollegata. Una foto alla volta, senza disturbare il lavoro.
+  S.warmPreviews = function () {
+    var self = this;
+    if (this.warming) return;
+    var used = {}; this.project.spreads.forEach(function (sp) { sp.items.forEach(function (it) { used[it.pid] = 1; }); });
+    var ids = Object.keys(used).filter(function (id) { return self.byId[id] && !self.previews[id]; });
+    if (!ids.length) return;
+    this.warming = true;
+    var i = 0;
+    (function next() {
+      if (self.closed || i >= ids.length) { self.warming = false; return; }
+      var pid = ids[i++], ph = self.byId[pid];
+      if (!ph || self.previews[pid] || self.pending[pid] || (self.readFails && self.readFails[pid])) return next();
+      Store.previewFor(self.service, ph, function () { return self.fileOf(ph); }).then(function (blob) {
+        if (!self.previews[pid]) { self.previews[pid] = URL.createObjectURL(blob); self.notifySoon(); }
+      }, function () { /* chi la mostra la segnalera' */ }).then(function () { setTimeout(next, 150); });
+    })();
+  };
+
+  // Foto di cui non si riesce a leggere l'originale: in tavola e in esportazione resterebbero sgranate
+  // (si vede solo la miniatura salvata nella cache), quindi lo si dice chiaramente.
+  S.noteReadFail = function (ph, e) {
+    if (!ph || (e && e.code === 'source')) return;   // cartella non collegata: c'e' gia' la barra apposita
+    if (!this.readFails) this.readFails = {};
+    if (this.readFails[ph.id]) return;
+    this.readFails[ph.id] = { name: ph.path, why: Store.explain(e), err: e && e.name };
+    this.notifySoon();
+  };
+  S.retryReads = function () {
+    var self = this, ids = Object.keys(this.readFails || {});
+    this.readFails = {};
+    ids.forEach(function (id) { delete self.pending[id]; delete self.hiFail[id]; });
+    this.notify();
+    this.warmPreviews();
+  };
+  // Controllo che una cartella foto collegata contenga davvero le foto del progetto
+  // (su un altro computer potrebbe essere stata collegata una cartella con lo stesso nome ma diversa).
+  S.verifySources = function () {
+    var self = this;
+    return Promise.all(this.project.sources.map(function (src) {
+      if (self.srcState[src.id] !== 'ok') return null;
+      var sample = self.project.photos.filter(function (ph) { return ph.src === src.id; }).slice(0, 4);
+      if (!sample.length) return null;
+      return Promise.all(sample.map(function (ph) {
+        return Store.fileAt(self.srcHandles[src.id], ph.path).then(function () { return 1; }, function (e) { return e && e.name === 'NotFoundError' ? 0 : 1; });
+      })).then(function (r) {
+        if (r.reduce(function (a, b) { return a + b; }, 0) === 0) self.srcState[src.id] = 'wrong';
+      });
+    })).then(function () { self.notify(); });
   };
 
   S.imageUrl = function (pid) { return this.previews[pid] || this.thumbs[pid] || ''; };

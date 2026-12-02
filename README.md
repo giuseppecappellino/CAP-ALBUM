@@ -2,7 +2,7 @@
 
 Programma per impaginare album fotografici a mano, in modo veloce. Gira dentro Google Chrome e lavora direttamente sulle cartelle del Mac: le foto e i progetti restano sul tuo disco, qui c'è solo il programma.
 
-Versione attuale: **0.8.2** (1 dicembre 2026)
+Versione attuale: **0.9.0** (2 dicembre 2026)
 
 ## Come si apre
 
@@ -31,7 +31,8 @@ Le istruzioni complete e le scorciatoie sono in [`LEGGIMI.txt`](LEGGIMI.txt).
 - **Combinazioni** alternative con ↑ ↓, pagina intera (W) con margine esterno regolabile, dividi le pagine (D), inverti le due pagine (I), bianco e nero.
 - **Export**: una JPG per tavola a 300 dpi con profilo sRGB, più un PDF provino in tre qualità (Leggera, Media, Alta); si possono esportare insieme o separatamente. A fine export: percorso della cartella, galleria delle tavole esportate e apertura del provino.
 - **Capitoli**: le foto importate con un capitolo aperto entrano direttamente nel capitolo. **Rinomina progetto** dall'elenco o dal titolo. **Ridimensiona progetto** (es. 28×19 → 30×20 o 40×30): mantenendo l'impaginazione o rimpaginando tutto, anche come copia. **Nuovo foglio** inserito subito dopo quello aperto (N).
-- **Più Mac**: collegando una volta il disco dei lavori come archivio, ogni Mac ritrova da solo progetti e cartelle delle foto.
+- **Formati**: JPEG, PNG, TIFF, HEIC/HEIF (iPhone), WebP, AVIF, GIF, BMP, riconosciuti dal contenuto. RAW e PSD vengono segnalati.
+- **Più Mac**: collegando una volta il disco dei lavori come archivio, ogni Mac ritrova da solo progetti e cartelle delle foto. Le anteprime delle foto in tavola restano nella cartella del servizio, quindi su un altro Mac le tavole sono subito nitide; foto non leggibili, cartelle sbagliate e permessi di macOS mancanti vengono segnalati con la soluzione.
 
 ## Com'è fatto
 
@@ -41,6 +42,7 @@ Nessuna installazione e nessuna compilazione: HTML, CSS e JavaScript.
 | --- | --- |
 | `index.html` | Pagina di avvio |
 | `js/layout.js` | Motore di impaginazione |
+| `js/decode.js` | Lettura delle immagini in tutti i formati (riconoscimento dal contenuto) |
 | `js/storage.js` | Cartelle, elenco progetti, miniature |
 | `js/session.js` | Progetto aperto: salvataggio, annulla, cartelle foto |
 | `js/export.js` | JPG a 300 dpi con sRGB e PDF provino |
@@ -50,5 +52,7 @@ Nessuna installazione e nessuna compilazione: HTML, CSS e JavaScript.
 | `manifest.webmanifest`, `sw.js`, `icons/` | Installazione come app e funzionamento senza internet |
 | `js/text.js`, `fonts/` | Testi e 20 font (licenza OFL, vedi `fonts/LEGGIMI.txt`) |
 | `js/erase.js` | Rimozione oggetti (pennello + MI-GAN) |
+| `lib/heif/` | libheif (WebAssembly) per HEIC/HEIF, licenza LGPL-3.0, caricata solo quando serve |
+| `lib/utif/` | UTIF.js e pako per i TIFF, licenza MIT |
 | `lib/ort/`, `models/` | Motore ONNX Runtime Web e modello MI-GAN (licenze MIT, vedi i LEGGIMI nelle cartelle) |
 | `test/` | Collaudi automatici |
